@@ -123,16 +123,12 @@ fn vendor_rtsp_paths(vendor: &str) -> Vec<(&'static str, &'static str)> {
     vec![
         ("/", "RTSP root"),
         ("/live", "Live"),
-        ("/h264", "H264"),
         ("/stream1", "Stream 1"),
-        ("/video", "Video 0"),
-        ("/videoMain", "Video main"),
-        ("/11", "Channel 11"),
         ("/onvif1", "ONVIF 1"),
     ]
 }
 
-/// Builds likely RTSP and HTTP snapshot URLs for a camera/device.
+/// Builds likely RTSP and HTTP MJPEG/snapshot URLs for a camera/device.
 pub fn candidate_stream_urls(
     vendor: &str,
     found_host: &str,
@@ -149,49 +145,84 @@ pub fn candidate_stream_urls(
     if !ports.contains(&554) {
         ports.insert(0, 554);
     }
-    if found_port != 0 && found_port != 554 {
+    if found_port != 0 && found_port != 554 && !ports.contains(&found_port) {
         ports.push(found_port);
     }
-    let mut out = Vec::new();
+    let lower_vendor = vendor.to_ascii_lowercase();
+    let mut rtsp = Vec::new();
     let mut seen = HashSet::new();
     for port in ports {
         for (path, label) in vendor_rtsp_paths(vendor) {
             let url = format!("rtsp://{auth}{bracketed}:{port}{path}");
             if seen.insert(url.clone()) {
-                out.push(StreamCandidate {
+                rtsp.push(StreamCandidate {
                     url,
                     label: format!("{label} :{port}"),
                 });
             }
         }
     }
-    // HTTP snapshot candidates use the scanned HTTP port when available.
+    // HTTP MJPEG/snapshot candidates use the scanned HTTP port when available.
+    let mut http = Vec::new();
     if found_port != 0 && found_port != 554 && found_port != 443 {
-        let snapshot_paths: &[(&str, &str)] = if vendor.to_ascii_lowercase().contains("hikvision") {
-            &[
-                ("/ISAPI/Streaming/channels/101/picture", "Hikvision snapshot"),
-                ("/Streaming/Channels/101/picture", "Hikvision snapshot alt"),
-            ]
-        } else if vendor.to_ascii_lowercase().contains("axis") {
-            &[("/axis-cgi/jpg/image.cgi", "Axis snapshot")]
-        } else {
-            &[
-                ("/snapshot.jpg", "Snapshot"),
-                ("/tmpfs/auto.jpg", "Snapshot auto"),
-                ("/onvif-http/snapshot", "ONVIF snapshot"),
-            ]
+        let cred_query = match (user, pass) {
+            (Some(u), Some(p)) if !u.is_empty() => format!(
+                "user={}&pwd={}",
+                url_escape_userinfo(u),
+                url_escape_userinfo(p)
+            ),
+            _ => "user=admin&pwd=".to_string(),
         };
-        for (path, label) in snapshot_paths {
+        let mut paths: Vec<(String, &'static str)> = Vec::new();
+        if lower_vendor.contains("hikvision") {
+            paths.push(("/ISAPI/Streaming/channels/101/picture".into(), "Hikvision snapshot"));
+            paths.push(("/Streaming/Channels/101/picture".into(), "Hikvision snapshot alt"));
+        } else if lower_vendor.contains("axis") {
+            paths.push(("/mjpg/video.mjpg".into(), "Axis MJPEG"));
+            paths.push(("/axis-cgi/mjpg/video.cgi".into(), "Axis CGI MJPEG"));
+            paths.push(("/axis-cgi/jpg/image.cgi".into(), "Axis snapshot"));
+        } else if lower_vendor.contains("mobotix") {
+            paths.push((
+                "/cgi-bin/faststream.jpg?stream=half&fps=15".into(),
+                "Mobotix faststream",
+            ));
+            paths.push(("/cgi-bin/image.jpg".into(), "Mobotix snapshot"));
+        } else if lower_vendor.contains("dahua") {
+            paths.push(("/snapshot.jpg".into(), "Dahua snapshot"));
+            paths.push(("/onvif-http/snapshot".into(), "ONVIF snapshot"));
+        } else {
+            paths.push((format!("/videostream.cgi?{cred_query}"), "MJPEG videostream"));
+            paths.push(("/mjpg/video.mjpg".into(), "MJPEG mjpg"));
+            paths.push(("/video.mjpg".into(), "MJPEG video"));
+            paths.push(("/cam_1.cgi".into(), "MJPEG cam_1"));
+            paths.push((
+                "/cgi-bin/faststream.jpg?stream=half&fps=15".into(),
+                "Mobotix faststream",
+            ));
+            paths.push(("/snapshot.jpg".into(), "Snapshot"));
+            paths.push(("/tmpfs/auto.jpg".into(), "Snapshot auto"));
+            paths.push(("/onvif-http/snapshot".into(), "ONVIF snapshot"));
+        }
+        for (path, label) in paths {
             let url = format!("http://{auth}{bracketed}:{found_port}{path}");
             if seen.insert(url.clone()) {
-                out.push(StreamCandidate {
+                http.push(StreamCandidate {
                     url,
-                    label: label.to_string(),
+                    label: format!("{label} :{found_port}"),
                 });
             }
         }
     }
-    out
+    let http_first = ["axis", "ip camera", "mobotix", "foscam", "d-link", "dlink"]
+        .iter()
+        .any(|needle| lower_vendor.contains(needle));
+    if http_first {
+        http.extend(rtsp);
+        http
+    } else {
+        rtsp.extend(http);
+        rtsp
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -437,6 +468,15 @@ mod tests {
         let list = candidate_stream_urls("Unknown", "10.0.0.5", 8080, None, None);
         assert!(list.iter().any(|c| c.url.contains(":554/live")));
         assert!(list.iter().any(|c| c.url.contains(":8080/live")));
+        let generic = candidate_stream_urls("IP Camera", "10.0.0.5", 80, None, None);
+        assert!(generic[0].url.contains("/videostream.cgi?user=admin&pwd="));
+        assert!(generic.iter().any(|c| c.url.contains("/mjpg/video.mjpg")));
+        let axis = candidate_stream_urls("Axis", "10.0.0.5", 8082, None, None);
+        assert!(axis[0].url.ends_with(":8082/mjpg/video.mjpg"));
+        let mobotix = candidate_stream_urls("Mobotix", "10.0.0.5", 80, None, None);
+        assert!(mobotix[0].url.contains("/cgi-bin/faststream.jpg"));
+        let with_creds = candidate_stream_urls("IP Camera", "10.0.0.5", 80, Some("demo"), Some("p w"));
+        assert!(with_creds[0].url.contains("/videostream.cgi?user=demo&pwd=p%20w"));
     }
 
     #[test]

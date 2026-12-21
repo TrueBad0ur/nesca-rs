@@ -237,6 +237,51 @@ fn http_scan_detects_other_camera_and_local_geo() {
 }
 
 #[test]
+fn meta_refresh_camera_page_is_followed_and_classified() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockHttp::start(|req| {
+        if req.starts_with("GET /view/index.shtml") {
+            http_response(
+                "200 OK",
+                "",
+                "<html><head><title>Live view - AXIS 211 Network Camera</title></head><body>viewer</body></html>",
+            )
+        } else {
+            http_response(
+                "200 OK",
+                "",
+                r#"<HTML><HEAD><META HTTP-EQUIV="Refresh" CONTENT="0; URL=/view/index.shtml"></HEAD><BODY></BODY></HTML>"#,
+            )
+        }
+    });
+    let cfg = base_config(&dir, ScanMode::Ip, "127.0.0.1", vec![server.port]);
+    let out = run_scan(cfg, empty_lists());
+    assert_eq!(out.summary.stats.cameras, 1, "logs: {:?}", out.logs.iter().map(|l| &l.text).collect::<Vec<_>>());
+    let rec = out.records.iter().find(|r| r.category == Category::Camera).expect("camera record");
+    assert!(rec.title.contains("AXIS") || rec.detail.contains("IP Camera"), "record: {rec:?}");
+}
+
+#[test]
+fn auth_challenge_camera_without_credentials_is_still_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = MockHttp::start(|_| {
+        http_response(
+            "401 Unauthorized",
+            "WWW-Authenticate: Basic realm=\"Hikvision\"\r\n",
+            "Hikvision login required",
+        )
+    });
+    let cfg = base_config(&dir, ScanMode::Ip, "127.0.0.1", vec![server.port]);
+    let out = run_scan(cfg, empty_lists());
+    assert_eq!(out.summary.stats.cameras, 1);
+    assert_eq!(out.summary.stats.basic_auth, 0);
+    let rec = &out.records[0];
+    assert_eq!(rec.category, Category::Camera);
+    assert!(rec.login.is_none());
+    assert!(rec.detail.to_ascii_lowercase().contains("hikvision"));
+}
+
+#[test]
 fn basic_and_webform_brute_are_reported() {
     use base64::Engine as _;
     let dir = tempfile::tempdir().unwrap();

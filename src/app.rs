@@ -1175,10 +1175,7 @@ impl AppState {
             candidates: candidates.clone(),
             probe_rows: Vec::new(),
             probing: false,
-            selected_stream: candidates
-                .iter()
-                .find(|c| c.url.starts_with("rtsp://"))
-                .map(|c| c.url.clone()),
+            selected_stream: candidates.first().map(|c| c.url.clone()),
             message: None,
         };
         let timeout = Duration::from_secs(

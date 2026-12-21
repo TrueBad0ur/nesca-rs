@@ -238,6 +238,39 @@ pub fn resolve_redirect_path(location: &str) -> Option<String> {
     }
 }
 
+/// Extracts the redirect path from an HTML `<meta http-equiv="refresh">` tag.
+pub fn meta_refresh_path(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("<meta") {
+        let start = pos + rel;
+        let end = lower[start..]
+            .find('>')
+            .map(|e| start + e)
+            .unwrap_or(lower.len());
+        let tag_lower = &lower[start..end];
+        if tag_lower.contains("refresh") {
+            if let Some(url_pos) = tag_lower.find("url=") {
+                let raw = html[start + url_pos + 4..end].trim_start_matches([' ', '\t']);
+                let value = if let Some(quote) = raw.chars().next().filter(|c| *c == '"' || *c == '\'') {
+                    raw[1..].split(quote).next().unwrap_or("")
+                } else {
+                    raw.trim_start_matches(['"', '\''])
+                        .split(['>', ' ', '\t', '"', '\''])
+                        .next()
+                        .unwrap_or("")
+                };
+                let decoded = decode_entities(value.trim());
+                if !decoded.is_empty() {
+                    return resolve_redirect_path(&decoded);
+                }
+            }
+        }
+        pos = end + 1;
+    }
+    None
+}
+
 /// Ordered camera/NAS/router signatures, checked against lowercased text.
 const CAMERA_SIGNATURES: &[(&str, &[&str])] = &[
     ("Hikvision", &["hikvision", "dvrnvr", "doc/page/login.asp", "webs/btn", "ivms"]),
@@ -358,6 +391,20 @@ mod tests {
         assert_eq!(resp.summary(), "HTTP 401 Unauthorized");
         assert_eq!(extract_title(&resp.body_text()).as_deref(), Some("RT-AC68U"));
         assert!(!resp.body.is_empty());
+    }
+
+    #[test]
+    fn extracts_meta_refresh_redirect() {
+        let html = r#"<html><head>
+            <META HTTP-EQUIV="Refresh" CONTENT="0; URL=/view/index.shtml">
+        </head></html>"#;
+        assert_eq!(meta_refresh_path(html).as_deref(), Some("/view/index.shtml"));
+        let html2 = r#"<meta name="refresh" content="0; url=/view/viewer_index.shtml?id=3085&amp;x=1" />"#;
+        assert_eq!(
+            meta_refresh_path(html2).as_deref(),
+            Some("/view/viewer_index.shtml?id=3085&x=1")
+        );
+        assert_eq!(meta_refresh_path("<title>No redirect</title>"), None);
     }
 
     #[test]

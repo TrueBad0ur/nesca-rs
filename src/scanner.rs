@@ -529,7 +529,7 @@ struct PortScanOutcome {
 
 fn scan_http_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
     let cancel = &shared.cancel;
-    let use_tls = port == 443;
+    let use_tls = port == 443 || port == 8443;
     let started = Instant::now();
     let _ = started;
     let mut path = "/".to_string();
@@ -557,6 +557,8 @@ fn scan_http_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
                 let redirect = resp.as_ref().and_then(|r| {
                     if r.is_redirect() {
                         r.header("location").and_then(resolve_redirect_path)
+                    } else if hop < 3 {
+                        fingerprint::meta_refresh_path(&r.body_text())
                     } else {
                         None
                     }
@@ -814,6 +816,40 @@ fn scan_http_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
                 fail_hit: false,
             };
         } else {
+            if let Some(vendor) = fingerprint::detect_camera(&raw_text) {
+                shared.stats.lock().unwrap().cameras += 1;
+                let record = build_record(
+                    shared,
+                    host,
+                    port,
+                    Category::Camera,
+                    if initial_title.is_empty() {
+                        vendor.to_string()
+                    } else {
+                        initial_title.clone()
+                    },
+                    initial_summary.clone(),
+                    vendor.to_string(),
+                    None,
+                    None,
+                    Some(format!("http://{}:{port}/", bracket_host(host))),
+                    last_raw.len(),
+                    encoding.clone(),
+                );
+                save_record(
+                    shared,
+                    record,
+                    format!(
+                        "[CAM] {host}:{port} Title: \"{}\" Vendor: {vendor} ({initial_summary}, auth required)",
+                        if initial_title.is_empty() { "NULL" } else { initial_title.as_str() }
+                    ),
+                    Category::Camera,
+                );
+                return PortScanOutcome {
+                    responded: true,
+                    fail_hit: false,
+                };
+            }
             emit_log(
                 shared,
                 LogLevel::Debug,

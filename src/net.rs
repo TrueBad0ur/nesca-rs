@@ -478,7 +478,7 @@ pub fn probe_http(
     cfg: &NetConfig,
     cancel: Option<&AtomicBool>,
 ) -> Result<ProbeOutput, String> {
-    let use_tls = port == 443;
+    let use_tls = port == 443 || port == 8443;
     let (request, response) = http_exchange(
         host,
         port,

@@ -202,10 +202,10 @@ mod tests {
         let w = Wordlists::embedded();
         assert_eq!(w.login.len(), 35);
         assert_eq!(w.pass.len(), 53);
-        assert_eq!(w.ftp_login.len(), 4);
+        assert_eq!(w.ftp_login.len(), 5);
         assert_eq!(w.wf_login.len(), 2);
         assert_eq!(w.wf_pass.len(), 9);
-        assert_eq!(w.ssh_credentials().len(), 29);
+        assert_eq!(w.ssh_credentials().len(), 30);
         assert!(w.negatives.len() > 700);
         assert_eq!(w.ssh_credentials()[0].0, "hw230f8034t");
     }

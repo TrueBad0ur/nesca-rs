@@ -44,6 +44,17 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   wordlists embedded from the original (overridable from `<data>/pwd_lists/`).
   HTTPS probing accepts self-signed certificates for scanner targets by default;
   the `TLS:ON/OFF` toggle on the Scan tab enables verified TLS against system CA roots.
+- **Camera discovery and viewing**: HTTP(S) camera pages are fingerprinted by
+  vendor/device substrings (headers + body, with HTML meta-refresh redirects
+  followed); RTSP port 554 is fingerprinted from RTSP responses; auth-protected
+  camera pages are still recorded when vendor signatures are present even if no
+  credentials match. Clicking a camera opens stream candidates (vendor RTSP
+  paths plus HTTP MJPEG/snapshot paths such as `/videostream.cgi`,
+  `/mjpg/video.mjpg`, `/axis-cgi/mjpg/video.cgi`, `/cgi-bin/faststream.jpg`) and
+  `Play stream` transcodes RTSP or HTTP MJPEG through `ffmpeg` into the built-in
+  video canvas. HTTPS probing uses TLS on `443` and `8443`; `TLS:OFF` still
+  encrypts but skips certificate verification, while `TLS:ON` verifies against
+  system CA roots.
 - **SSH service discovery**: the default port set includes `22`, `23` and `443`;
   hosts exposing SSH are recorded with their banner even when no matching
   credentials are found. Clicking an SSH finding opens its action panel.

@@ -35,14 +35,18 @@ pub fn ffmpeg_available() -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Builds ffmpeg arguments for low-latency RTSP -> MJPEG on stdout.
+/// Builds ffmpeg arguments for low-latency RTSP/HTTP MJPEG -> MJPEG on stdout.
 pub fn ffmpeg_args(url: &str) -> Vec<String> {
-    vec![
+    let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
         "error".to_string(),
-        "-rtsp_transport".to_string(),
-        "tcp".to_string(),
+    ];
+    if url.starts_with("rtsp://") || url.starts_with("rtsps://") {
+        args.push("-rtsp_transport".to_string());
+        args.push("tcp".to_string());
+    }
+    args.extend([
         "-rw_timeout".to_string(),
         "5000000".to_string(),
         "-i".to_string(),
@@ -57,7 +61,8 @@ pub fn ffmpeg_args(url: &str) -> Vec<String> {
         "-q:v".to_string(),
         "5".to_string(),
         "-".to_string(),
-    ]
+    ]);
+    args
 }
 
 /// Splits a byte stream into JPEG frames (SOI FFD8 ... EOI FFD9).
@@ -234,5 +239,8 @@ mod tests {
         assert!(args.contains(&"rtsp://[::1]:554/live".to_string()));
         assert!(args.contains(&"mjpeg".to_string()));
         assert_eq!(args.last().unwrap(), "-");
+        let http_args = ffmpeg_args("http://10.0.0.5:80/videostream.cgi?user=admin&pwd=");
+        assert!(!http_args.contains(&"-rtsp_transport".to_string()));
+        assert!(http_args.iter().any(|a| a.contains("videostream.cgi")));
     }
 }
