@@ -286,12 +286,12 @@ fn open_external_url(url: &str) {
 fn configure_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
-        "small_font".to_owned(),
-        Arc::new(egui::FontData::from_static(include_bytes!("../assets/small_font.ttf"))),
+        "terminal_font".to_owned(),
+        Arc::new(egui::FontData::from_static(include_bytes!("../assets/terminal_font.ttf"))),
     );
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         if let Some(list) = fonts.families.get_mut(&family) {
-            list.insert(0, "small_font".to_owned());
+            list.insert(0, "terminal_font".to_owned());
         }
     }
     ctx.set_fonts(fonts);
@@ -675,27 +675,61 @@ impl NescaApp {
             }
         }
 
-        // Tracker status square.
-        let status_rect = Rect::from_min_size(Pos2::new(origin.x + 456.0, origin.y + 7.0), Vec2::splat(8.0));
-        painter.rect_filled(
-            status_rect,
-            CornerRadius::ZERO,
-            if self.state.tracker_ok {
-                Color32::from_rgb(0, 180, 0)
+        // NS-Track upload status indicator (click opens the NS/Track tab).
+        let status_rect = Rect::from_min_size(Pos2::new(origin.x + 456.0, origin.y + 6.0), Vec2::splat(10.0));
+        let status = ui
+            .interact(status_rect, Id::new("nesca_tracker_status"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(if self.state.tracker_ok {
+                "NS-Track status: last upload OK (green). Click to open the NS/Track tab."
             } else {
-                Color32::BLACK
-            },
-        );
+                "NS-Track status: inactive / not uploaded (black). Click to open the NS/Track tab to configure it."
+            });
+        let status_fill = if self.state.tracker_ok {
+            Color32::from_rgb(0, 180, 0)
+        } else if status.hovered() {
+            Color32::from_rgb(60, 60, 60)
+        } else {
+            Color32::from_rgb(24, 24, 24)
+        };
+        painter.rect_filled(status_rect, CornerRadius::ZERO, status_fill);
         painter.rect_stroke(
             status_rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(49, 49, 49)),
+            Stroke::new(
+                1.0,
+                if status.hovered() {
+                    TEXT
+                } else {
+                    Color32::from_rgb(110, 110, 110)
+                },
+            ),
             StrokeKind::Inside,
         );
+        text(
+            painter,
+            status_rect.center().x,
+            status_rect.center().y,
+            Align2::CENTER_CENTER,
+            "T",
+            6.5,
+            if self.state.tracker_ok { Color32::BLACK } else { MUTED },
+        );
+        if status.clicked() {
+            self.state.session.tab = 3;
+            if !self.state.is_running() {
+                self.state.log(
+                    LogLevel::Notify,
+                    "[NS-Track] Opened tracker tab (black = inactive, green = last upload OK).",
+                );
+            }
+        }
 
         // Tray / exit buttons.
-        let tray_rect = Rect::from_min_size(Pos2::new(origin.x + 462.0, origin.y + 4.0), Vec2::new(16.0, 20.0));
-        let tray = ui.interact(tray_rect, Id::new("nesca_tray"), Sense::click());
+        let tray_rect = Rect::from_min_size(Pos2::new(origin.x + 474.0, origin.y + 4.0), Vec2::new(12.0, 20.0));
+        let tray = ui
+            .interact(tray_rect, Id::new("nesca_tray"), Sense::click())
+            .on_hover_text("Minimize window");
         let tray_color = if tray.hovered() {
             Color32::from_rgb(255, 80, 80)
         } else {
@@ -707,8 +741,10 @@ impl NescaApp {
                 .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         }
 
-        let exit_rect = Rect::from_min_size(Pos2::new(origin.x + 478.0, origin.y + 4.0), Vec2::new(16.0, 20.0));
-        let exit = ui.interact(exit_rect, Id::new("nesca_exit"), Sense::click());
+        let exit_rect = Rect::from_min_size(Pos2::new(origin.x + 486.0, origin.y + 4.0), Vec2::new(12.0, 20.0));
+        let exit = ui
+            .interact(exit_rect, Id::new("nesca_exit"), Sense::click())
+            .on_hover_text("Close nesca-rs");
         let exit_color = if exit.hovered() {
             Color32::from_rgb(255, 60, 60)
         } else {
@@ -3129,7 +3165,7 @@ impl NescaApp {
                     ui.add(
                         egui::TextEdit::multiline(&mut self.state.filter_text)
                             .frame(egui::Frame::NONE)
-                            .font(font(8.0))
+                            .font(font(8.5))
                             .text_color(TEXT)
                             .background_color(INPUT_BG)
                             .desired_width(ui.available_width())
