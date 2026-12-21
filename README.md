@@ -17,7 +17,7 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   `softbuffer`): no OpenGL, Mesa or GPU driver is required, so it works on
   servers, VMs and remote X11/Wayland sessions. The UI uses the bundled thin
   pixel-style terminal font Terminus (TTF) 4.46.0 (see
-  `assets/terminal_font.LICENSE.txt`); the `:Edit filter` dialog uses a clipped,
+  `assets/terminal_font.LICENSE.txt`); the `:Edit` dialog uses a clipped,
   scrollable editor for long negative lists.
   The `T` square left of the window buttons is the NS-Track upload indicator
   (black = inactive, green = last upload OK; click opens the NS/Track tab).
@@ -41,7 +41,8 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
     Choosing a file only selects it; edit ports/threads/timeout and press `Start`
 - **Scanner core**: concurrent TCP/HTTP/HTTPS(TLS)/RTSP/FTP/SSH/Telnet probing,
   redirects, proxy support (HTTP + CONNECT), negative-response filtering,
-  wordlists embedded from the original (overridable from `<data>/pwd_lists/`).
+  wordlists embedded from the original (overridable from `<data>/pwd_lists/`,
+  or imported from the UI `:Brute` button).
   HTTPS probing accepts self-signed certificates for scanner targets by default;
   the `TLS:ON/OFF` toggle on the Scan tab enables verified TLS against system CA roots.
 - **Camera discovery and viewing**: HTTP(S) camera pages are fingerprinted by
@@ -58,6 +59,10 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   than a single JPEG. HTTPS probing uses TLS on `443` and `8443`; `TLS:OFF`
   still encrypts but skips certificate verification, while `TLS:ON` verifies
   against system CA roots.
+- **Brute wordlist import (`:Brute` top-right button)**: copies a chosen UTF-8
+  `.txt` wordlist into `<data_dir>/pwd_lists/<slot>.txt` with private permissions,
+  reloads all lists immediately and shows entry counts. Slots: login, password,
+  FTP login/pass, web-form login/pass, SSH (`user:pass` per line).
 - **FTP viewer**: FTP banners are recorded during discovery-only scans even
   without credentials; clicking an FTP finding opens the browser with editable
   username/password fields (`anonymous` / `guest` defaults) and a `Connect`
@@ -87,11 +92,13 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   buttons and `Ctrl+-`/`Ctrl++`/`Ctrl+0` change the scale, and wheel or middle-drag
   pans the layout when zoomed larger than the window. `NESCA_UI_SCREEN=WxH` overrides
   display-size detection (useful in Docker/remote sessions).
-- **Network web (`:Net`)**: live force-directed spiderweb of the scanned internet.
-  The root links services, countries, subnets (/24 IPv4, /48 IPv6) and hosts;
-  every finding wires its host to subnet, country and service, while services and
-  countries are connected by frequency. Neon glow edges, animated layout,
-  pan/zoom, node labels and click-to-inspect details (links + findings).
+- **Network web (`:Net`)**: live concentric spiderweb of the scanned internet.
+  The root links only to services on the inner ring; service nodes connect to
+  country nodes by finding frequency; countries own their subnets (/24 IPv4,
+  /48 IPv6) and hosts on outer rings, with real host-service/host-subnet links.
+  Curved neon strands, guide rings, pan/zoom/Fit, node labels and
+  click-to-inspect details (links + findings). Layout is deterministic and
+  rebuilds when findings change (no random hedgehog spokes).
 - **Camera discovery and viewing**: vendor-aware RTSP/snapshot URL candidates
   (Hikvision, Dahua, Axis, Sony, D-Link, routers, generic ONVIF paths), HTTP
   Basic/Digest and port-554 RTSP Basic/Digest credential brute force, parallel
@@ -200,7 +207,10 @@ restore.json            # saved UI session
 
 Missing lists fall back to embedded defaults from the original NESCA 3.
 `NESCA_OUTPUT_DIR` (default: data dir) receives `results_*` directories.
-The `:Edit filter` button edits `pwd_lists/negatives.txt` and reloads it.
+The `:Edit` button edits `pwd_lists/negatives.txt` and reloads it. The `:Brute`
+button imports brute-force wordlists into the other `pwd_lists/*.txt` slots
+(login, pass, ftplogin, ftppass, wflogin, wfpass, sshpass) with private
+permissions and immediate reload.
 
 Environment variables:
 
@@ -314,7 +324,7 @@ For a remote desktop, start Xvfb + noVNC/xpra inside your own wrapper and point
 | `ssh` | russh password auth + command execution |
 | `geo` | MaxMind DB / HTTP geolocation resolver with cache |
 | `analytics` | service/country aggregation, Natural Earth map + point lookup |
-| `netmap` | force-directed internet topology graph, subnet bucketing, layout |
+| `netmap` | concentric orbital internet topology graph, subnet bucketing, deterministic layout |
 | `camera` | vendor stream candidates, RTSP DESCRIBE probe, SDP codec detection |
 | `player` | native HTTP(S) MJPEG/snapshot player, RTSP ffmpeg fallback, JPEG→RGBA |
 | `scanner` | target planner, worker pool, probes, stats, logs, results |

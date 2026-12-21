@@ -1,5 +1,5 @@
-//! Live network topology graph: a force-directed "spiderweb" of the scanned
-//! internet (root -> services/countries/subnets -> hosts -> findings).
+//! Live network topology graph: a concentric orbital "spiderweb" of the
+//! scanned internet (root -> services -> countries -> subnets -> hosts).
 //!
 //! The module is UI-independent so layout and aggregation are unit-testable.
 
@@ -48,8 +48,6 @@ pub struct GraphNode {
     pub weight: f32,
     pub x: f32,
     pub y: f32,
-    pub vx: f32,
-    pub vy: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -64,8 +62,13 @@ pub struct GraphEdge {
 pub struct NetworkGraph {
     pub nodes: Vec<GraphNode>,
     pub edges: Vec<GraphEdge>,
-    pub ticks: u32,
 }
+
+/// Concentric orbital radii used by both layout and the UI guide rings.
+pub const SERVICE_RADIUS: f32 = 58.0;
+pub const COUNTRY_RADIUS: f32 = 108.0;
+pub const SUBNET_RADIUS: f32 = 156.0;
+pub const HOST_RADIUS: f32 = 198.0;
 
 fn hash_id(text: &str) -> u64 {
     let mut h = 0xcbf29ce484222325u64;
@@ -135,21 +138,208 @@ fn add_edge(
     }
 }
 
-fn initial_position(kind: GraphNodeKind, id: &str, index: usize) -> (f32, f32) {
-    if kind == GraphNodeKind::Internet {
-        return (0.0, 0.0);
+fn set_on_ring(node: &mut GraphNode, angle: f32, radius: f32) {
+    node.x = angle.cos() * radius;
+    node.y = angle.sin() * radius;
+}
+
+fn stable_angle(id: &str) -> f32 {
+    let h = splitmix(hash_id(id));
+    (h as f64 / u64::MAX as f64) as f32 * std::f32::consts::TAU
+}
+
+fn best_parent(
+    edges: &[GraphEdge],
+    nodes: &[GraphNode],
+    child: usize,
+    preferred: &[GraphNodeKind],
+) -> Option<usize> {
+    let mut best: Option<(usize, f32)> = None;
+    for edge in edges {
+        let other = if edge.from == child {
+            edge.to
+        } else if edge.to == child {
+            edge.from
+        } else {
+            continue;
+        };
+        if !preferred.contains(&nodes[other].kind) {
+            continue;
+        }
+        if best.is_none_or(|(best_idx, weight)| {
+            edge.weight > weight || ((edge.weight - weight).abs() < f32::EPSILON && other < best_idx)
+        }) {
+            best = Some((other, edge.weight));
+        }
     }
-    let h = splitmix(hash_id(id) ^ (index as u64).wrapping_mul(0x9e3779b97f4a7c15));
-    let angle = (h as f64 / u64::MAX as f64) as f32 * std::f32::consts::TAU;
-    let (base_radius, jitter) = match kind {
-        GraphNodeKind::Internet => (0.0, 0.0),
-        GraphNodeKind::Service => (72.0, 18.0),
-        GraphNodeKind::Country => (126.0, 26.0),
-        GraphNodeKind::Subnet => (182.0, 28.0),
-        GraphNodeKind::Host => (238.0, 42.0),
-    };
-    let r = base_radius + ((h >> 32) as f32 / u32::MAX as f32 - 0.5) * 2.0 * jitter;
-    (angle.cos() * r, angle.sin() * r)
+    best.map(|(idx, _)| idx)
+}
+
+fn spread_angles(center: f32, count: usize, span: f32) -> Vec<f32> {
+    (0..count)
+        .map(|k| {
+            let frac = if count <= 1 {
+                0.5
+            } else {
+                k as f32 / (count - 1) as f32
+            };
+            center + (frac - 0.5) * span
+        })
+        .collect()
+}
+
+/// Deterministic layered layout: INTERNET -> services -> countries -> subnets
+/// -> hosts. Children sit in an angular sector around their parent so edges
+/// radiate as concentric web rings instead of a random radial starburst.
+fn layout_spiderweb(nodes: &mut [GraphNode], edges: &[GraphEdge]) {
+    let n = nodes.len();
+    if n == 0 {
+        return;
+    }
+    let service_indices: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind == GraphNodeKind::Service)
+        .map(|(idx, _)| idx)
+        .collect();
+    let mut angles = vec![0.0f32; n];
+    let mut placed = vec![false; n];
+
+    nodes[0].x = 0.0;
+    nodes[0].y = 0.0;
+    placed[0] = true;
+
+    let service_count = service_indices.len().max(1);
+    for (k, &idx) in service_indices.iter().enumerate() {
+        let angle = -std::f32::consts::FRAC_PI_2
+            + k as f32 / service_count as f32 * std::f32::consts::TAU;
+        angles[idx] = angle;
+        set_on_ring(&mut nodes[idx], angle, SERVICE_RADIUS);
+        placed[idx] = true;
+    }
+
+    // Countries: grouped by their strongest service edge.
+    let country_indices: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind == GraphNodeKind::Country)
+        .map(|(idx, _)| idx)
+        .collect();
+    let mut country_groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut ungrouped_countries = Vec::new();
+    for &idx in &country_indices {
+        match best_parent(edges, nodes, idx, &[GraphNodeKind::Service]) {
+            Some(parent) => country_groups.entry(parent).or_default().push(idx),
+            None => ungrouped_countries.push(idx),
+        }
+    }
+    let sector = std::f32::consts::TAU / service_count as f32;
+    for (parent, members) in &country_groups {
+        let center = angles[*parent];
+        let span = sector * 0.78;
+        for (idx, angle) in members
+            .iter()
+            .copied()
+            .zip(spread_angles(center, members.len(), span))
+        {
+            angles[idx] = angle;
+            set_on_ring(&mut nodes[idx], angle, COUNTRY_RADIUS);
+            placed[idx] = true;
+        }
+    }
+    let fallback_count = ungrouped_countries.len();
+    for (k, idx) in ungrouped_countries.into_iter().enumerate() {
+        let angle = -std::f32::consts::FRAC_PI_2
+            + k as f32 / fallback_count.max(1) as f32 * std::f32::consts::TAU
+            + 0.17;
+        angles[idx] = angle;
+        set_on_ring(&mut nodes[idx], angle, COUNTRY_RADIUS);
+        placed[idx] = true;
+    }
+
+    // Subnets: hang off their country; unscoped scan contracts sit on their own
+    // evenly spaced ring positions.
+    let subnet_indices: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind == GraphNodeKind::Subnet)
+        .map(|(idx, _)| idx)
+        .collect();
+    let mut subnet_groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut ungrouped_subnets = Vec::new();
+    for &idx in &subnet_indices {
+        match best_parent(edges, nodes, idx, &[GraphNodeKind::Country]) {
+            Some(parent) => subnet_groups.entry(parent).or_default().push(idx),
+            None => ungrouped_subnets.push(idx),
+        }
+    }
+    for (parent, members) in &subnet_groups {
+        let center = angles[*parent];
+        for (idx, angle) in members
+            .iter()
+            .copied()
+            .zip(spread_angles(center, members.len(), 0.16))
+        {
+            angles[idx] = angle;
+            set_on_ring(&mut nodes[idx], angle, SUBNET_RADIUS);
+            placed[idx] = true;
+        }
+    }
+    let fallback_count = ungrouped_subnets.len();
+    for (k, idx) in ungrouped_subnets.into_iter().enumerate() {
+        let angle = -std::f32::consts::FRAC_PI_2
+            + (k as f32 + 0.5) / fallback_count.max(1) as f32 * std::f32::consts::TAU;
+        angles[idx] = angle;
+        set_on_ring(&mut nodes[idx], angle, SUBNET_RADIUS);
+        placed[idx] = true;
+    }
+
+    // Hosts: near their country, otherwise subnet/service parent.
+    let host_indices: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.kind == GraphNodeKind::Host)
+        .map(|(idx, _)| idx)
+        .collect();
+    let mut host_groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &idx in &host_indices {
+        let parent = best_parent(
+            edges,
+            nodes,
+            idx,
+            &[
+                GraphNodeKind::Country,
+                GraphNodeKind::Subnet,
+                GraphNodeKind::Service,
+            ],
+        )
+        .unwrap_or(0);
+        host_groups.entry(parent).or_default().push(idx);
+    }
+    for (parent, members) in &host_groups {
+        let center = if *parent == 0 {
+            stable_angle(&nodes[members[0]].id)
+        } else {
+            angles[*parent]
+        };
+        for (idx, angle) in members
+            .iter()
+            .copied()
+            .zip(spread_angles(center, members.len(), 0.22))
+        {
+            angles[idx] = angle;
+            set_on_ring(&mut nodes[idx], angle, HOST_RADIUS);
+            placed[idx] = true;
+        }
+    }
+
+    // Any unexpected node kind still lands on the outer orbit.
+    for idx in 0..n {
+        if !placed[idx] {
+            let angle = stable_angle(&nodes[idx].id);
+            set_on_ring(&mut nodes[idx], angle, HOST_RADIUS);
+        }
+    }
 }
 
 /// Builds a bounded graph (default `max_nodes` around 180) from scan results.
@@ -178,8 +368,6 @@ pub fn build_network_graph(
         weight: 1.0,
         x: 0.0,
         y: 0.0,
-        vx: 0.0,
-        vy: 0.0,
     }];
 
     let mut category_counts: HashMap<Category, u64> = HashMap::new();
@@ -187,6 +375,7 @@ pub fn build_network_graph(
     let mut category_country: HashMap<(Category, String), f32> = HashMap::new();
     let mut host_counts: HashMap<String, u64> = HashMap::new();
     let mut subnet_counts: HashMap<String, u64> = HashMap::new();
+    let mut subnet_country: HashMap<String, String> = HashMap::new();
 
     for rec in found {
         *category_counts.entry(rec.category).or_default() += 1;
@@ -202,9 +391,11 @@ pub fn build_network_graph(
         if entry.0.is_empty() && !rec.country_name.is_empty() {
             entry.0 = rec.country_name.clone();
         }
-        *category_country.entry((rec.category, code)).or_default() += 1.0;
+        *category_country.entry((rec.category, code.clone())).or_default() += 1.0;
         *host_counts.entry(rec.target.clone()).or_default() += 1;
-        *subnet_counts.entry(subnet_bucket(&rec.target)).or_default() += 1;
+        let bucket = subnet_bucket(&rec.target);
+        *subnet_counts.entry(bucket.clone()).or_default() += 1;
+        subnet_country.entry(bucket).or_insert(code);
     }
     for job in jobs.iter().take(48) {
         let bucket = subnet_from_job(job);
@@ -237,8 +428,6 @@ pub fn build_network_graph(
             weight: 1.0,
             x: 0.0,
             y: 0.0,
-            vx: 0.0,
-            vy: 0.0,
         });
     }
 
@@ -262,8 +451,6 @@ pub fn build_network_graph(
             weight: 1.0,
             x: 0.0,
             y: 0.0,
-            vx: 0.0,
-            vy: 0.0,
         });
     }
 
@@ -285,8 +472,6 @@ pub fn build_network_graph(
             weight: 1.0,
             x: 0.0,
             y: 0.0,
-            vx: 0.0,
-            vy: 0.0,
         });
     }
 
@@ -308,8 +493,6 @@ pub fn build_network_graph(
             weight: 1.0,
             x: 0.0,
             y: 0.0,
-            vx: 0.0,
-            vy: 0.0,
         });
     }
 
@@ -321,11 +504,22 @@ pub fn build_network_graph(
     for (idx, count) in services {
         add_edge(&mut edges, &mut edge_index, 0, idx, GraphEdgeKind::Backbone, 1.0 + count as f32);
     }
-    for idx in country_index.values() {
-        add_edge(&mut edges, &mut edge_index, 0, *idx, GraphEdgeKind::Geo, nodes[*idx].count.max(1) as f32);
-    }
-    for idx in subnet_index.values() {
-        add_edge(&mut edges, &mut edge_index, 0, *idx, GraphEdgeKind::Backbone, 1.0);
+    for (bucket, &subnet_idx) in &subnet_index {
+        if let Some(country_idx) = subnet_country
+            .get(bucket)
+            .and_then(|code| country_index.get(code))
+        {
+            add_edge(
+                &mut edges,
+                &mut edge_index,
+                subnet_idx,
+                *country_idx,
+                GraphEdgeKind::Host,
+                nodes[subnet_idx].count.max(1) as f32,
+            );
+        } else {
+            add_edge(&mut edges, &mut edge_index, 0, subnet_idx, GraphEdgeKind::Backbone, 1.0);
+        }
     }
 
     // Host connections.
@@ -372,89 +566,13 @@ pub fn build_network_graph(
         } else {
             (0.45 + degrees[idx].sqrt() * 0.55 + count_part * 0.25).clamp(0.5, 4.5)
         };
-        let (x, y) = initial_position(node.kind, &node.id, idx);
-        node.x = x;
-        node.y = y;
     }
+    layout_spiderweb(&mut nodes, &edges);
 
-    NetworkGraph { nodes, edges, ticks: 0 }
+    NetworkGraph { nodes, edges }
 }
 
 impl NetworkGraph {
-    /// Advances the force-directed layout a number of iterations.
-    pub fn step(&mut self, iterations: usize) {
-        let n = self.nodes.len();
-        if n < 2 {
-            return;
-        }
-        let mut fx = vec![0.0f32; n];
-        let mut fy = vec![0.0f32; n];
-        for _ in 0..iterations {
-            fx.fill(0.0);
-            fy.fill(0.0);
-            // Repulsion keeps the web readable; O(n^2) is fine for <= ~200 nodes.
-            for i in 0..n {
-                for j in (i + 1)..n {
-                    let dx = self.nodes[i].x - self.nodes[j].x;
-                    let dy = self.nodes[i].y - self.nodes[j].y;
-                    let d2 = (dx * dx + dy * dy).max(16.0);
-                    let d = d2.sqrt();
-                    let rep = 1400.0 / d2;
-                    let ux = dx / d;
-                    let uy = dy / d;
-                    fx[i] += ux * rep;
-                    fy[i] += uy * rep;
-                    fx[j] -= ux * rep;
-                    fy[j] -= uy * rep;
-                }
-            }
-            // Edge springs.
-            for edge in &self.edges {
-                let (a, b) = (edge.from, edge.to);
-                if a >= n || b >= n {
-                    continue;
-                }
-                let ideal = match edge.kind {
-                    GraphEdgeKind::Backbone => 132.0,
-                    GraphEdgeKind::Geo => 118.0,
-                    GraphEdgeKind::Service => 104.0,
-                    GraphEdgeKind::Host => 66.0,
-                };
-                let dx = self.nodes[b].x - self.nodes[a].x;
-                let dy = self.nodes[b].y - self.nodes[a].y;
-                let d = (dx * dx + dy * dy).sqrt().max(0.5);
-                let pull = (d - ideal) * 0.012 * edge.weight.min(4.0);
-                let ux = dx / d;
-                let uy = dy / d;
-                fx[a] += ux * pull;
-                fy[a] += uy * pull;
-                fx[b] -= ux * pull;
-                fy[b] -= uy * pull;
-            }
-            // Soft gravity toward the root + damping.
-            for i in 1..n {
-                fx[i] -= self.nodes[i].x * 0.0025;
-                fy[i] -= self.nodes[i].y * 0.0025;
-                self.nodes[i].vx = (self.nodes[i].vx + fx[i] * 0.12) * 0.80;
-                self.nodes[i].vy = (self.nodes[i].vy + fy[i] * 0.12) * 0.80;
-                let speed = (self.nodes[i].vx * self.nodes[i].vx + self.nodes[i].vy * self.nodes[i].vy).sqrt();
-                if speed > 26.0 {
-                    let s = 26.0 / speed;
-                    self.nodes[i].vx *= s;
-                    self.nodes[i].vy *= s;
-                }
-                self.nodes[i].x = (self.nodes[i].x + self.nodes[i].vx).clamp(-1800.0, 1800.0);
-                self.nodes[i].y = (self.nodes[i].y + self.nodes[i].vy).clamp(-1800.0, 1800.0);
-            }
-            // Root stays pinned at the center of the web.
-            self.nodes[0].x = 0.0;
-            self.nodes[0].y = 0.0;
-            self.nodes[0].vx = 0.0;
-            self.nodes[0].vy = 0.0;
-            self.ticks = self.ticks.wrapping_add(1);
-        }
-    }
-
     pub fn neighbors(&self, idx: usize) -> Vec<usize> {
         let mut out = Vec::new();
         for edge in &self.edges {
@@ -548,6 +666,10 @@ mod tests {
         assert!(labels.iter().any(|l| l.starts_with("192.168.1.0/24")));
         let cam_idx = graph.nodes.iter().position(|n| n.id == "svc:Cameras").unwrap();
         assert!(graph.neighbors(cam_idx).iter().any(|i| graph.nodes[*i].id == "cc:RU"));
+        // Root links only to services (no radial country/subnet starburst).
+        for n in graph.neighbors(0) {
+            assert_eq!(graph.nodes[n].kind, GraphNodeKind::Service);
+        }
     }
 
     #[test]
@@ -563,21 +685,29 @@ mod tests {
                 if i % 2 == 0 { "Russia" } else { "United States" },
             ));
         }
-        let graph = build_network_graph(&found, &[], &ScanStats::default(), 120);
-        assert!(graph.nodes.len() <= 120);
-        assert!(graph.edges.len() <= 900);
-        let mut g1 = graph.clone();
-        let mut g2 = graph.clone();
-        for _ in 0..10 {
-            g1.step(1);
-            g2.step(1);
-        }
+        let g1 = build_network_graph(&found, &[], &ScanStats::default(), 120);
+        let g2 = build_network_graph(&found, &[], &ScanStats::default(), 120);
+        assert!(g1.nodes.len() <= 120);
+        assert!(g1.edges.len() <= 900);
         assert!(g1.nodes.iter().all(|n| n.x.is_finite() && n.y.is_finite()));
-        assert!((g1.nodes[0].x).abs() < f32::EPSILON && (g1.nodes[0].y).abs() < f32::EPSILON);
+        assert!(g1.nodes[0].x.abs() < f32::EPSILON && g1.nodes[0].y.abs() < f32::EPSILON);
         for (a, b) in g1.nodes.iter().zip(g2.nodes.iter()) {
             assert!((a.x - b.x).abs() < 0.001 && (a.y - b.y).abs() < 0.001);
+            assert!((a.y - b.y).abs() < 0.001);
         }
         assert!(g1.nodes.iter().any(|n| n.x.abs() > 20.0 || n.y.abs() > 20.0));
+        // Every node stays inside the outer host orbit.
+        let max_r = [
+            SERVICE_RADIUS,
+            COUNTRY_RADIUS,
+            SUBNET_RADIUS,
+            HOST_RADIUS,
+        ]
+        .into_iter()
+        .fold(0.0f32, f32::max);
+        for node in &g1.nodes {
+            assert!((node.x * node.x + node.y * node.y).sqrt() <= max_r + 0.01);
+        }
         // Keep the config dependency referenced (tests link SessionData too).
         let _ = SessionData::default();
     }

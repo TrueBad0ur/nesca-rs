@@ -15,6 +15,61 @@ const EMB_WF_PASS: &str = include_str!("../assets/pwd_lists/wfpass.txt");
 const EMB_SSH: &str = include_str!("../assets/pwd_lists/sshpass.txt");
 const EMB_NEGATIVES: &str = include_str!("../assets/pwd_lists/negatives.txt");
 
+
+/// Brute-force wordlist override slots exposed by the UI import picker.
+#[derive(Clone, Copy, Debug)]
+pub struct WordlistKind {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub file: &'static str,
+    pub hint: &'static str,
+}
+
+pub const WORDLIST_KINDS: [WordlistKind; 7] = [
+    WordlistKind {
+        id: "login",
+        label: "Login",
+        file: "login.txt",
+        hint: "HTTP auth / RTSP / Telnet logins",
+    },
+    WordlistKind {
+        id: "pass",
+        label: "Password",
+        file: "pass.txt",
+        hint: "HTTP auth / RTSP / Telnet passwords",
+    },
+    WordlistKind {
+        id: "ftp_login",
+        label: "FTP login",
+        file: "ftplogin.txt",
+        hint: "FTP usernames",
+    },
+    WordlistKind {
+        id: "ftp_pass",
+        label: "FTP pass",
+        file: "ftppass.txt",
+        hint: "FTP passwords",
+    },
+    WordlistKind {
+        id: "wf_login",
+        label: "WF login",
+        file: "wflogin.txt",
+        hint: "HTML form logins",
+    },
+    WordlistKind {
+        id: "wf_pass",
+        label: "WF pass",
+        file: "wfpass.txt",
+        hint: "HTML form passwords",
+    },
+    WordlistKind {
+        id: "ssh",
+        label: "SSH",
+        file: "sshpass.txt",
+        hint: "SSH user:pass pairs (one per line)",
+    },
+];
+
 #[derive(Debug, Clone, Default)]
 pub struct Wordlists {
     pub login: Vec<String>,
@@ -179,6 +234,20 @@ impl Wordlists {
                 lower.chars().count() >= 5 && contains_word_bounded(&haystack, lower)
             })
             .map(|(orig, _)| orig.as_str())
+    }
+
+    /// Entry count for one UI wordlist slot (see `WORDLIST_KINDS`).
+    pub fn count_kind(&self, slot: usize) -> usize {
+        match slot {
+            0 => self.login.len(),
+            1 => self.pass.len(),
+            2 => self.ftp_login.len(),
+            3 => self.ftp_pass.len(),
+            4 => self.wf_login.len(),
+            5 => self.wf_pass.len(),
+            6 => self.ssh.len(),
+            _ => 0,
+        }
     }
 
     pub fn ssh_credentials(&self) -> Vec<(String, String)> {

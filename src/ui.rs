@@ -105,7 +105,6 @@ pub struct NescaApp {
     net_zoom: f32,
     net_pan: egui::Vec2,
     net_selected: Option<usize>,
-    net_paused: bool,
     net_labels: bool,
     ui_zoom: f32,
     ui_zoom_ready: bool,
@@ -136,7 +135,6 @@ impl NescaApp {
             net_zoom: 1.0,
             net_pan: egui::Vec2::ZERO,
             net_selected: None,
-            net_paused: false,
             net_labels: true,
             ui_zoom: 1.0,
             ui_zoom_ready: false,
@@ -820,27 +818,30 @@ impl NescaApp {
         );
 
         // Top-right mode buttons.
-        let specs: [(&str, f32, bool); 4] = [
-            (":Edit filter", 296.0, self.state.edit_filter_open),
-            (":Jobs", 344.0, self.state.job_window),
-            (":Dataflow", 392.0, self.state.dataflow_window),
-            (":Map", 440.0, self.state.map_window),
+        let specs: [(&str, f32, bool, &str); 5] = [
+            (":Edit", 288.0, self.state.edit_filter_open, "Edit negative-response filter"),
+            (":Brute", 328.0, self.state.wordlist_import_open, "Import brute-force wordlists"),
+            (":Jobs", 368.0, self.state.job_window, "Scan job contracts"),
+            (":Flow", 408.0, self.state.dataflow_window, "Raw request/response dataflow"),
+            (":Map", 448.0, self.state.map_window, "World service-frequency map"),
         ];
         let mut click_action: Option<&str> = None;
-        for (label, x, active) in specs {
+        for (label, x, active, tip) in specs {
             let rect = Rect::from_min_size(
                 Pos2::new(origin.x + x, origin.y + 32.0),
-                Vec2::new(46.0, 18.0),
+                Vec2::new(38.0, 18.0),
             );
-            let resp = button(ui, rect, label, TEXT, true, active, 6.0);
+            let resp = button(ui, rect, label, TEXT, true, active, 5.8)
+                .on_hover_text(tip);
             if resp.clicked() {
                 click_action = Some(label);
             }
         }
         match click_action {
-            Some(":Edit filter") => self.state.open_edit_filter(),
+            Some(":Edit") => self.state.open_edit_filter(),
+            Some(":Brute") => self.state.open_wordlist_import(),
             Some(":Jobs") => self.state.toggle_job_window(),
-            Some(":Dataflow") => self.state.toggle_dataflow_window(),
+            Some(":Flow") => self.state.toggle_dataflow_window(),
             Some(":Map") => self.state.open_map(),
             _ => {}
         }
@@ -3032,13 +3033,12 @@ impl NescaApp {
             self.state.jobs.iter().filter(|j| j.status == "DONE").count(),
         );
         if self.net_graph.is_none() || self.net_signature != signature {
-            let mut graph = netmap::build_network_graph(
+            let graph = netmap::build_network_graph(
                 &self.state.found,
                 &self.state.jobs,
                 &self.state.stats,
                 180,
             );
-            graph.step(24);
             self.net_graph = Some(graph);
             self.net_signature = signature;
             self.net_selected = None;
@@ -3058,7 +3058,7 @@ impl NescaApp {
         );
 
         let mut close = false;
-        let mut toggle_pause = false;
+        let mut fit_view = false;
         let mut reset_layout = false;
         let mut toggle_labels = false;
         let canvas_rect = rect_at(origin, 12.0, 108.0, 476.0, 450.0);
@@ -3079,17 +3079,12 @@ impl NescaApp {
                 };
                 root.count = self.state.stats.total_targets.max(self.state.found.len() as u64);
             }
-            // Run the O(n^2) layout only long enough to settle; repaint on demand afterwards.
-            if !self.net_paused && graph.ticks < 240 {
-                graph.step(2);
-                ui.ctx().request_repaint_after(Duration::from_millis(33));
-            }
             let (node_count, edge_count) = (graph.nodes.len(), graph.edges.len());
-            if button(ui, rect_at(origin, 336.0, 80.0, 56.0, 16.0), if self.net_paused { "Resume" } else { "Pause" }, YELLOW, true, self.net_paused, 6.8)
-                .on_hover_text("Pause force-directed layout animation")
+            if button(ui, rect_at(origin, 336.0, 80.0, 56.0, 16.0), "Fit", YELLOW, true, false, 6.8)
+                .on_hover_text("Fit the web to the canvas")
                 .clicked()
             {
-                toggle_pause = true;
+                fit_view = true;
             }
             if button(ui, rect_at(origin, 396.0, 80.0, 38.0, 16.0), "Reset", TEXT, true, false, 6.8)
                 .on_hover_text("Re-layout the web")
@@ -3111,7 +3106,7 @@ impl NescaApp {
                 origin.x + 16.0,
                 origin.y + 100.0,
                 Align2::LEFT_CENTER,
-                format!("nodes: {node_count}  edges: {edge_count}  drag/middle=pan wheel=zoom Ctrl+/- click=inspect"),
+                format!("nodes: {node_count}  edges: {edge_count}  concentric web  drag/middle=pan wheel=zoom click=inspect"),
                 6.8,
                 MUTED,
             );
@@ -3184,35 +3179,22 @@ impl NescaApp {
             }
 
             let root_screen = Pos2::new(center.x + pan.x, center.y + pan.y);
-            // Spiderweb backdrop: concentric rings + radial spokes around the root.
-            for ring in 1..=5 {
-                let r = ring as f32 * 48.0 * zoom;
-                if r > 12.0 && r < 1500.0 {
-                    cp.circle_stroke(
-                        root_screen,
-                        r,
-                        Stroke::new(0.45_f32, Color32::from_rgba_unmultiplied(0, 160, 150, 28)),
-                    );
-                }
-            }
-            for spoke in 0..12 {
-                let angle = spoke as f32 / 12.0 * std::f32::consts::TAU;
-                let end = Pos2::new(
-                    root_screen.x + angle.cos() * 900.0,
-                    root_screen.y + angle.sin() * 900.0,
-                );
-                cp.line_segment(
-                    [root_screen, end],
-                    Stroke::new(0.35_f32, Color32::from_rgba_unmultiplied(0, 130, 130, 18)),
+            // Concentric layer guides: services, countries, subnets, hosts.
+            for (radius, alpha) in [
+                (netmap::SERVICE_RADIUS, 55u8),
+                (netmap::COUNTRY_RADIUS, 45),
+                (netmap::SUBNET_RADIUS, 38),
+                (netmap::HOST_RADIUS, 30),
+            ] {
+                cp.circle_stroke(
+                    root_screen,
+                    radius * zoom,
+                    Stroke::new(
+                        0.55_f32,
+                        Color32::from_rgba_unmultiplied(0, 170, 150, alpha),
+                    ),
                 );
             }
-            // Subtle pulse ring crawling outward from the root.
-            let pulse = ((graph.ticks % 90) as f32 / 90.0) * 130.0 * zoom;
-            cp.circle_stroke(
-                root_screen,
-                pulse,
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 255, 200, ((1.0 - pulse / (130.0 * zoom).max(1.0)) * 55.0) as u8)),
-            );
 
             let project = |node: &netmap::GraphNode| -> Pos2 {
                 Pos2::new(
@@ -3246,7 +3228,8 @@ impl NescaApp {
                 }
             }
 
-            // Edges: neon glow + bright core.
+            // Edges: curved neon web strands; a slight clockwise bow reads as a
+            // real spiderweb instead of straight radial hedgehog needles.
             for edge in &graph.edges {
                 let (Some(a), Some(b)) = (graph.nodes.get(edge.from), graph.nodes.get(edge.to)) else {
                     continue;
@@ -3257,6 +3240,11 @@ impl NescaApp {
                     continue;
                 }
                 let active = focus.is_some_and(|fi| edge.from == fi || edge.to == fi);
+                // Host->service chords cross the whole web; keep them for focus
+                // inspection only so the default web stays clean and radial.
+                if edge.kind == GraphEdgeKind::Service && !active {
+                    continue;
+                }
                 let base = match edge.kind {
                     GraphEdgeKind::Backbone => Color32::from_rgb(0, 170, 255),
                     GraphEdgeKind::Geo => Color32::from_rgb(255, 50, 210),
@@ -3265,16 +3253,17 @@ impl NescaApp {
                 };
                 let core_w = (0.55 + edge.weight.sqrt() * 0.25).clamp(0.5, 2.2) * if active { 1.8 } else { 1.0 };
                 let core_a = if active { 220 } else { if focus.is_some() { 35 } else { 95 } } as u8;
+                let pts = curved_edge_points(pa, pb);
                 if active || focus.is_none() {
-                    cp.line_segment(
-                        [pa, pb],
+                    cp.add(egui::Shape::line(
+                        pts.clone(),
                         Stroke::new(core_w * 3.2, Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 24)),
-                    );
+                    ));
                 }
-                cp.line_segment(
-                    [pa, pb],
+                cp.add(egui::Shape::line(
+                    pts,
                     Stroke::new(core_w, Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), core_a)),
-                );
+                ));
             }
 
             // Nodes: glow + core + label.
@@ -3315,12 +3304,16 @@ impl NescaApp {
                 }
                 if self.net_labels || active || node.kind == GraphNodeKind::Internet {
                     let label = truncated(&node.label, if active { 36 } else { 26 });
-                    let label_pos = Pos2::new(sp.x + r + 4.0, sp.y - 1.0);
+                    let on_right = sp.x > canvas_rect.center().x + 90.0;
+                    let label_pos = Pos2::new(
+                        if on_right { sp.x - r - 4.0 } else { sp.x + r + 4.0 },
+                        sp.y - 1.0,
+                    );
                     let _ = text(
                         &cp,
                         label_pos.x,
                         label_pos.y,
-                        Align2::LEFT_CENTER,
+                        if on_right { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER },
                         label,
                         if active { 7.0 } else { 6.1 },
                         if active { Color32::WHITE } else { Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 190) },
@@ -3455,7 +3448,7 @@ impl NescaApp {
                     ("SUBNETS /24 /48", Color32::from_rgb(0, 190, 255)),
                     ("HOSTS", Color32::from_rgb(210, 150, 255)),
                     ("Backbone", Color32::from_rgb(0, 170, 255)),
-                    ("Service links", Color32::from_rgb(0, 220, 130)),
+                    ("Service links (focus)", Color32::from_rgb(0, 220, 130)),
                     ("Geo web", Color32::from_rgb(255, 50, 210)),
                 ];
                 for (i, (label, color)) in legend.iter().enumerate() {
@@ -3471,7 +3464,7 @@ impl NescaApp {
                     info_rect.min.x + 8.0,
                     info_rect.min.y + 112.0,
                     Align2::LEFT_CENTER,
-                    "Each finding links its host to a subnet, a country and a service; services and countries",
+                    "Layers from the center: INTERNET -> SERVICES -> COUNTRIES -> SUBNETS -> HOSTS.",
                     6.6,
                     MUTED,
                 );
@@ -3480,7 +3473,7 @@ impl NescaApp {
                     info_rect.min.x + 8.0,
                     info_rect.min.y + 126.0,
                     Align2::LEFT_CENTER,
-                    "are wired together by frequency, forming the spiderweb of the scanned internet.",
+                    "Curved strands are real links only (no root-country spokes); service-country links are weighted.",
                     6.6,
                     MUTED,
                 );
@@ -3489,7 +3482,7 @@ impl NescaApp {
                     info_rect.min.x + 8.0,
                     info_rect.min.y + 146.0,
                     Align2::LEFT_CENTER,
-                    "Live updates with findings; drag canvas to pan, wheel zoom, Reset to re-layout.",
+                    "Drag/middle=pan, wheel=zoom, click=inspect, Fit=reset view.",
                     6.6,
                     MUTED,
                 );
@@ -3499,8 +3492,9 @@ impl NescaApp {
             self.net_pan = pan;
             self.net_selected = selected;
         }
-        if toggle_pause {
-            self.net_paused = !self.net_paused;
+        if fit_view {
+            self.net_zoom = 1.0;
+            self.net_pan = egui::Vec2::ZERO;
         }
         if toggle_labels {
             self.net_labels = !self.net_labels;
@@ -3620,6 +3614,194 @@ impl NescaApp {
         }
         if cancel {
             self.state.cancel_edit_filter();
+        }
+    }
+
+    fn draw_wordlist_import(&mut self, ui: &mut egui::Ui, origin: Pos2) {
+        let painter_owned = ui.painter().clone();
+        let painter = &painter_owned;
+        let rect = paint_overlay_backdrop(ui, origin);
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 18.0,
+            Align2::LEFT_CENTER,
+            "IMPORT BRUTE WORDLISTS (pwd_lists/*.txt)",
+            8.5,
+            TEXT,
+        );
+        let mut close = false;
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.max.x - 28.0, rect.min.y + 8.0),
+                Vec2::new(16.0, 16.0),
+            ),
+            "X",
+            TEXT,
+            true,
+            false,
+            7.0,
+        )
+        .clicked()
+        {
+            close = true;
+        }
+        let slots = 7usize.min(crate::wordlists::WORDLIST_KINDS.len());
+        let mut chosen_slot: Option<usize> = None;
+        for i in 0..slots {
+            let kind = &crate::wordlists::WORDLIST_KINDS[i];
+            let btn = Rect::from_min_size(
+                Pos2::new(rect.min.x + 14.0 + i as f32 * 67.0, rect.min.y + 48.0),
+                Vec2::new(63.0, 20.0),
+            );
+            let active = self.state.wordlist_import_target == i;
+            if button(
+                ui,
+                btn,
+                kind.label,
+                if active { Color32::WHITE } else { TEXT },
+                true,
+                active,
+                6.2,
+            )
+            .on_hover_text(kind.hint)
+            .clicked()
+            {
+                chosen_slot = Some(i);
+            }
+        }
+        if let Some(slot) = chosen_slot {
+            self.state.wordlist_import_target = slot.min(slots.saturating_sub(1));
+            self.state.wordlist_import_status = None;
+        }
+        let slot = self.state.wordlist_import_target.min(slots.saturating_sub(1));
+        let kind = &crate::wordlists::WORDLIST_KINDS[slot];
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 86.0,
+            Align2::LEFT_CENTER,
+            format!("Target: pwd_lists/{}  -  {}", kind.file, kind.hint),
+            7.6,
+            SKY,
+        );
+        let counts = format!(
+            "Loaded: login {} | pass {} | FTP {}/{} | WF {}/{} | SSH {}",
+            self.state.wordlists.count_kind(0),
+            self.state.wordlists.count_kind(1),
+            self.state.wordlists.count_kind(2),
+            self.state.wordlists.count_kind(3),
+            self.state.wordlists.count_kind(4),
+            self.state.wordlists.count_kind(5),
+            self.state.wordlists.count_kind(6),
+        );
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 106.0,
+            Align2::LEFT_CENTER,
+            counts,
+            7.0,
+            MUTED,
+        );
+        if let Some((ok, message)) = &self.state.wordlist_import_status {
+            let _ = text(
+                painter,
+                rect.min.x + 14.0,
+                rect.min.y + 132.0,
+                Align2::LEFT_CENTER,
+                truncated(message, 96),
+                7.2,
+                if *ok { GREEN } else { Color32::from_rgb(255, 80, 80) },
+            );
+        }
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 162.0,
+            Align2::LEFT_CENTER,
+            "Source file path (absolute, or relative to the data directory):",
+            7.2,
+            MUTED,
+        );
+        input_field_ui(
+            ui,
+            origin,
+            rect.min.x - origin.x + 14.0,
+            rect.min.y - origin.y + 174.0,
+            rect.width() - 28.0,
+            22.0,
+            &mut self.state.wordlist_import_path,
+            7.5,
+            false,
+        );
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 214.0,
+            Align2::LEFT_CENTER,
+            "UTF-8 text, one entry per line (SSH: user:pass). Existing list is overwritten and reloaded.",
+            6.8,
+            MUTED,
+        );
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 230.0,
+            Align2::LEFT_CENTER,
+            "Files land in <data_dir>/pwd_lists/ with private 0600 permissions (Unix); max 64 MiB.",
+            6.8,
+            MUTED,
+        );
+        let mut do_import = false;
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.min.x + 14.0, rect.max.y - 42.0),
+                Vec2::new(100.0, 24.0),
+            ),
+            "Import",
+            GREEN,
+            true,
+            false,
+            8.0,
+        )
+        .clicked()
+        {
+            do_import = true;
+        }
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.min.x + 122.0, rect.max.y - 42.0),
+                Vec2::new(100.0, 24.0),
+            ),
+            "Close",
+            TEXT,
+            true,
+            false,
+            8.0,
+        )
+        .clicked()
+        {
+            close = true;
+        }
+        let _ = text(
+            painter,
+            rect.min.x + 236.0,
+            rect.max.y - 30.0,
+            Align2::LEFT_CENTER,
+            "Select a slot above, paste the file path, then Import.",
+            7.0,
+            MUTED,
+        );
+        if do_import {
+            let _ = self.state.import_wordlist_from_path();
+            ui.ctx().request_repaint();
+        }
+        if close {
+            self.state.close_wordlist_import();
         }
     }
 
@@ -4079,6 +4261,23 @@ fn clamp_map_pan(rect: Rect, zoom: f32, pan: &mut Vec2) {
     pan.y = pan.y.clamp(-max_y, max_y);
 }
 
+fn curved_edge_points(a: Pos2, b: Pos2) -> Vec<Pos2> {
+    let delta = b - a;
+    let len = delta.length().max(1.0);
+    let normal = Vec2::new(-delta.y, delta.x) / len;
+    let ctrl = a + delta * 0.5 + normal * len * 0.11;
+    (0..=10)
+        .map(|i| {
+            let t = i as f32 / 10.0;
+            let one = 1.0 - t;
+            (a.to_vec2() * (one * one)
+                + ctrl.to_vec2() * (2.0 * one * t)
+                + b.to_vec2() * (t * t))
+                .to_pos2()
+        })
+        .collect()
+}
+
 fn apply_map_zoom(zoom: &mut f32, pan: &mut Vec2, rect: Rect, anchor: Pos2, factor: f32) {
     let old_zoom = *zoom;
     let new_zoom = (old_zoom * factor).clamp(0.75, 12.0);
@@ -4110,6 +4309,7 @@ impl egui_software_backend::App for NescaApp {
                     || self.state.telnet_window.is_some()
                     || self.state.ftp_window.is_some()
                     || self.state.edit_filter_open
+                    || self.state.wordlist_import_open
                     || self.state.file_picker_open
                     || self.state.dataflow_window;
                 if content_over && !overlay_open {
@@ -4211,6 +4411,9 @@ impl egui_software_backend::App for NescaApp {
                 }
                 if self.state.edit_filter_open {
                     self.draw_edit_filter(ui, origin);
+                }
+                if self.state.wordlist_import_open {
+                    self.draw_wordlist_import(ui, origin);
                 }
                 if self.state.file_picker_open {
                     self.draw_file_picker(ui, origin);

@@ -19,9 +19,9 @@ use crate::scanner::{self, EngineEvent, ScanConfig, ScanHandle, ScanMode};
 use crate::ssh::{self, SshExecOutput};
 use crate::terminal::TelnetClient;
 use crate::tracker;
-use crate::wordlists::Wordlists;
+use crate::wordlists::{Wordlists, WORDLIST_KINDS};
 use chrono::Local;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -147,6 +147,10 @@ pub struct AppState {
     pub dataflow_window: bool,
     pub edit_filter_open: bool,
     pub filter_text: String,
+    pub wordlist_import_open: bool,
+    pub wordlist_import_path: String,
+    pub wordlist_import_target: usize,
+    pub wordlist_import_status: Option<(bool, String)>,
     pub file_picker_open: bool,
     pub import_files: Vec<String>,
     pub secret_bits: [bool; 8],
@@ -244,6 +248,10 @@ impl AppState {
             dataflow_window: false,
             edit_filter_open: false,
             filter_text: String::new(),
+            wordlist_import_open: false,
+            wordlist_import_path: String::new(),
+            wordlist_import_target: 0,
+            wordlist_import_status: None,
             file_picker_open: false,
             import_files: Vec::new(),
             secret_bits: [false; 8],
@@ -920,6 +928,8 @@ impl AppState {
         self.map_window = false;
         self.net_window = false;
         self.edit_filter_open = false;
+        self.wordlist_import_open = false;
+        self.wordlist_import_status = None;
         self.file_picker_open = false;
     }
 
@@ -1780,8 +1790,9 @@ impl AppState {
     pub fn save_filter(&mut self) -> Result<(), String> {
         let dir = self.data_dir.join("pwd_lists");
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create pwd_lists: {e}"))?;
+        ensure_private_dir(&dir).map_err(|e| format!("Cannot secure pwd_lists: {e}"))?;
         let path = dir.join("negatives.txt");
-        std::fs::write(&path, &self.filter_text)
+        write_private_file(&path, self.filter_text.as_bytes())
             .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
         self.wordlists = Wordlists::load(&self.data_dir);
         self.log(
@@ -1793,6 +1804,112 @@ impl AppState {
         );
         self.edit_filter_open = false;
         Ok(())
+    }
+
+    pub fn open_wordlist_import(&mut self) {
+        if self.wordlist_import_open {
+            self.close_wordlist_import();
+            return;
+        }
+        self.close_all_windows_for_navigation();
+        self.wordlist_import_open = true;
+        self.wordlist_import_path.clear();
+        self.wordlist_import_target = 0;
+        self.wordlist_import_status = None;
+    }
+
+    pub fn close_wordlist_import(&mut self) {
+        self.wordlist_import_open = false;
+        self.wordlist_import_status = None;
+    }
+
+    pub fn import_wordlist_from_path(&mut self) -> Result<String, String> {
+        let source = self.wordlist_import_path.clone();
+        let target = self.wordlist_import_target;
+        match self.import_wordlist(&source, target) {
+            Ok(message) => {
+                self.wordlist_import_status = Some((true, message.clone()));
+                Ok(message)
+            }
+            Err(error) => {
+                self.wordlist_import_status = Some((false, error.clone()));
+                Err(error)
+            }
+        }
+    }
+
+    /// Copies a user-supplied UTF-8 wordlist into `<data_dir>/pwd_lists/<slot>.txt`
+    /// with private permissions and reloads all override lists immediately.
+    pub fn import_wordlist(&mut self, source: &str, slot: usize) -> Result<String, String> {
+        let Some(kind) = WORDLIST_KINDS.get(slot) else {
+            return Err("Unknown wordlist slot.".to_string());
+        };
+        let raw = source.trim();
+        if raw.is_empty() {
+            return Err("Specify a wordlist file path first.".to_string());
+        }
+        let mut src = PathBuf::from(raw);
+        if !src.exists() {
+            let relative = self.data_dir.join(raw);
+            if relative.exists() {
+                src = relative;
+            }
+        }
+        let metadata = std::fs::metadata(&src)
+            .map_err(|e| format!("Cannot open {}: {e}", src.display()))?;
+        if !metadata.is_file() {
+            return Err(format!("{} is not a regular file.", src.display()));
+        }
+        const MAX_WORDLIST_BYTES: u64 = 64 * 1024 * 1024;
+        if metadata.len() > MAX_WORDLIST_BYTES {
+            return Err(format!(
+                "{} is too large ({} bytes; limit {} MiB).",
+                src.display(),
+                metadata.len(),
+                MAX_WORDLIST_BYTES / (1024 * 1024)
+            ));
+        }
+        let bytes = std::fs::read(&src)
+            .map_err(|e| format!("Cannot read {}: {e}", src.display()))?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| format!("{} is not valid UTF-8 text.", src.display()))?;
+        let valid_lines: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && *line != "[FAIL]")
+            .collect();
+        if valid_lines.is_empty() {
+            return Err(format!("{} contains no entries.", src.display()));
+        }
+        if kind.id == "ssh" {
+            for (idx, line) in valid_lines.iter().enumerate() {
+                let valid = line
+                    .split_once(':')
+                    .is_some_and(|(user, pass)| !user.trim().is_empty() && !pass.is_empty());
+                if !valid {
+                    let preview: String = line.chars().take(48).collect();
+                    return Err(format!(
+                        "SSH wordlist line {} must be user:pass (got '{}').",
+                        idx + 1,
+                        preview
+                    ));
+                }
+            }
+        }
+        let dir = self.data_dir.join("pwd_lists");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create pwd_lists: {e}"))?;
+        ensure_private_dir(&dir).map_err(|e| format!("Cannot secure pwd_lists: {e}"))?;
+        let dest = dir.join(kind.file);
+        write_private_file(&dest, text.as_bytes())
+            .map_err(|e| format!("Cannot write {}: {e}", dest.display()))?;
+        self.wordlists = Wordlists::load(&self.data_dir);
+        let count = self.wordlists.count_kind(slot);
+        let message = format!(
+            "{}: imported {} entries -> pwd_lists/{}",
+            kind.label, count, kind.file
+        );
+        self.log(LogLevel::Ok, message.clone());
+        Ok(message)
     }
 
     pub fn open_file_picker(&mut self) {
@@ -1846,6 +1963,36 @@ impl AppState {
     pub fn is_running(&self) -> bool {
         self.status != ScanStatus::Idle
     }
+}
+
+fn ensure_private_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 fn trim_front(s: &mut String, max_chars: usize) {
@@ -2221,6 +2368,63 @@ mod tests {
         app.open_edit_filter();
         app.cancel_edit_filter();
         assert!(!app.edit_filter_open);
+    }
+
+    #[test]
+    fn wordlist_import_copies_override_and_reloads() {
+        let (dir, mut app) = temp_app();
+        let src = dir.path().join("my_logins.txt");
+        std::fs::write(&src, "alice\nbob\n").unwrap();
+        app.open_wordlist_import();
+        assert!(app.wordlist_import_open);
+        app.wordlist_import_target = 0;
+        app.wordlist_import_path = src.to_string_lossy().to_string();
+        let message = app.import_wordlist_from_path().unwrap();
+        assert!(message.contains("Login"));
+        assert!(message.contains("2 entries"));
+        assert_eq!(app.wordlists.login, vec!["alice", "bob"]);
+        let path = dir.path().join("pwd_lists").join("login.txt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "alice\nbob\n");
+        assert_eq!(Wordlists::load(dir.path()).login, vec!["alice", "bob"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+            let dir_mode = std::fs::metadata(dir.path().join("pwd_lists"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(dir_mode, 0o700);
+        }
+        app.close_wordlist_import();
+        assert!(!app.wordlist_import_open);
+    }
+
+    #[test]
+    fn wordlist_import_validates_ssh_and_accepts_relative_paths() {
+        let (dir, mut app) = temp_app();
+        let bad = dir.path().join("bad_ssh.txt");
+        std::fs::write(&bad, "alice\nbob:secret\n").unwrap();
+        app.open_wordlist_import();
+        app.wordlist_import_target = 6;
+        app.wordlist_import_path = bad.to_string_lossy().to_string();
+        let err = app.import_wordlist_from_path().unwrap_err();
+        assert!(err.contains("user:pass"));
+        assert!(!dir.path().join("pwd_lists").join("sshpass.txt").exists());
+
+        let relative = dir.path().join("ssh.txt");
+        std::fs::write(&relative, "alice:secret\nbob:hunter2\n").unwrap();
+        app.wordlist_import_path = "ssh.txt".to_string();
+        app.import_wordlist_from_path().unwrap();
+        assert_eq!(app.wordlists.count_kind(6), 2);
+        assert_eq!(
+            app.wordlists.ssh_credentials()[0],
+            ("alice".to_string(), "secret".to_string())
+        );
+        let status = app.wordlist_import_status.as_ref().unwrap();
+        assert!(status.0);
     }
 
     #[test]
