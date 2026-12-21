@@ -126,6 +126,14 @@ enum FtpEvent {
     Error(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayPanel {
+    Jobs,
+    Map,
+    Net,
+    Dataflow,
+}
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub output_dir: PathBuf,
@@ -145,6 +153,7 @@ pub struct AppState {
     pub dataflow_recv: String,
     pub job_window: bool,
     pub dataflow_window: bool,
+    return_overlay: Option<OverlayPanel>,
     pub edit_filter_open: bool,
     pub filter_text: String,
     pub wordlist_import_open: bool,
@@ -246,6 +255,7 @@ impl AppState {
             dataflow_recv: String::new(),
             job_window: false,
             dataflow_window: false,
+            return_overlay: None,
             edit_filter_open: false,
             filter_text: String::new(),
             wordlist_import_open: false,
@@ -934,8 +944,23 @@ impl AppState {
     }
 
     fn close_all_windows_for_navigation(&mut self) {
+        self.return_overlay = None;
         self.close_overlay_panels();
         self.close_record_window();
+    }
+
+    fn active_overlay_panel(&self) -> Option<OverlayPanel> {
+        if self.job_window {
+            Some(OverlayPanel::Jobs)
+        } else if self.map_window {
+            Some(OverlayPanel::Map)
+        } else if self.net_window {
+            Some(OverlayPanel::Net)
+        } else if self.dataflow_window {
+            Some(OverlayPanel::Dataflow)
+        } else {
+            None
+        }
     }
 
     /// Switches the main Scan/Import/NS-Track page and dismisses any open
@@ -970,6 +995,7 @@ impl AppState {
 
     /// Opens the appropriate action window for a clickable finding.
     pub fn open_record(&mut self, record: &FoundRecord) {
+        self.return_overlay = self.active_overlay_panel();
         self.dismiss_ssh_service();
         self.close_overlay_panels();
         match record.category {
@@ -1686,6 +1712,14 @@ impl AppState {
         self.ftp_window = None;
         self.ftp_rx = None;
         self.latest_frame = None;
+        if let Some(panel) = self.return_overlay.take() {
+            match panel {
+                OverlayPanel::Jobs => self.job_window = true,
+                OverlayPanel::Map => self.map_window = true,
+                OverlayPanel::Net => self.net_window = true,
+                OverlayPanel::Dataflow => self.dataflow_window = true,
+            }
+        }
     }
 
     fn update_jobs_progress(&mut self) {
@@ -2368,6 +2402,57 @@ mod tests {
         app.open_edit_filter();
         app.cancel_edit_filter();
         assert!(!app.edit_filter_open);
+    }
+
+    #[test]
+    fn closing_record_restores_previous_overlay() {
+        let (_dir, mut app) = temp_app();
+        let rec = FoundRecord {
+            timestamp: "00:00:00".into(),
+            target: "127.0.0.1".into(),
+            ip: "127.0.0.1".into(),
+            port: 80,
+            category: Category::Camera,
+            title: "IP Camera".into(),
+            summary: "IP Camera".into(),
+            detail: "IP Camera".into(),
+            login: None,
+            password: None,
+            url: None,
+            size: 64,
+            encoding: "UTF-8".into(),
+            mode: "IP".into(),
+            country_code: "LOC".into(),
+            country_name: "Local network".into(),
+            city: None,
+        };
+        // Jobs -> camera -> close restores Jobs.
+        app.job_window = true;
+        app.open_record(&rec);
+        assert!(app.camera_window.is_some());
+        assert!(!app.job_window);
+        app.close_record_window();
+        assert!(app.camera_window.is_none());
+        assert!(app.job_window);
+        assert!(!app.map_window);
+
+        // Map -> camera -> close restores Map.
+        app.job_window = false;
+        app.map_window = true;
+        app.open_record(&rec);
+        assert!(!app.map_window && app.camera_window.is_some());
+        app.close_record_window();
+        assert!(app.map_window);
+        assert!(!app.job_window);
+
+        // Explicit navigation clears the restore target.
+        app.open_record(&rec);
+        assert!(app.camera_window.is_some());
+        app.switch_tab(0);
+        assert!(app.camera_window.is_none());
+        assert!(!app.map_window);
+        assert!(!app.job_window);
+        assert!(!app.net_window);
     }
 
     #[test]

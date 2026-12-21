@@ -3240,9 +3240,18 @@ impl NescaApp {
                     continue;
                 }
                 let active = focus.is_some_and(|fi| edge.from == fi || edge.to == fi);
-                // Host->service chords cross the whole web; keep them for focus
-                // inspection only so the default web stays clean and radial.
+                // Long cross-ring chords (host->service and non-dominant
+                // service<->country links) are shown only for focused nodes so
+                // the default web stays a clean radial tree of short strands.
                 if edge.kind == GraphEdgeKind::Service && !active {
+                    continue;
+                }
+                let service_country = matches!(
+                    (a.kind, b.kind),
+                    (GraphNodeKind::Service, GraphNodeKind::Country)
+                        | (GraphNodeKind::Country, GraphNodeKind::Service)
+                );
+                if service_country && !edge.primary && !active {
                     continue;
                 }
                 let base = match edge.kind {
@@ -3473,7 +3482,7 @@ impl NescaApp {
                     info_rect.min.x + 8.0,
                     info_rect.min.y + 126.0,
                     Align2::LEFT_CENTER,
-                    "Curved strands are real links only (no root-country spokes); service-country links are weighted.",
+                    "Each country links to its dominant service; hover/click shows secondary links and host services.",
                     6.6,
                     MUTED,
                 );
@@ -4577,12 +4586,22 @@ mod map_view_tests {
 }
 
 pub fn run(state: AppState) -> Result<(), String> {
+    let icon_rgba = image::load_from_memory(include_bytes!("../assets/icon.png"))
+        .map_err(|e| format!("cannot decode app icon: {e}"))?
+        .to_rgba8();
+    let (icon_w, icon_h) = icon_rgba.dimensions();
+    let icon = egui::IconData {
+        rgba: icon_rgba.into_raw(),
+        width: icon_w,
+        height: icon_h,
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_title("nesca-rs — port of original NESCA 3 to Rust")
         .with_inner_size([WIN_W, WIN_H])
         .with_min_inner_size([WIN_W, WIN_H])
         .with_resizable(false)
-        .with_decorations(false);
+        .with_decorations(false)
+        .with_icon(icon);
     let settings = egui_software_backend::SoftwareBackendAppConfiguration::new()
         .viewport_builder(viewport);
     let state = std::cell::RefCell::new(Some(state));

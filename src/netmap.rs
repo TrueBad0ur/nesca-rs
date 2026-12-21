@@ -56,6 +56,8 @@ pub struct GraphEdge {
     pub to: usize,
     pub weight: f32,
     pub kind: GraphEdgeKind,
+    /// Marked for the dominant service->country link of each country.
+    pub primary: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -114,10 +116,6 @@ pub fn subnet_bucket(target: &str) -> String {
     }
 }
 
-fn subnet_from_job(job: &JobContract) -> String {
-    subnet_bucket(&job.start_ip)
-}
-
 fn add_edge(
     edges: &mut Vec<GraphEdge>,
     index: &mut HashMap<(usize, usize, GraphEdgeKind), usize>,
@@ -134,7 +132,13 @@ fn add_edge(
         edges[idx].weight += weight;
     } else {
         index.insert(key, edges.len());
-        edges.push(GraphEdge { from, to, weight, kind });
+        edges.push(GraphEdge {
+            from,
+            to,
+            weight,
+            kind,
+            primary: false,
+        });
     }
 }
 
@@ -154,25 +158,34 @@ fn best_parent(
     child: usize,
     preferred: &[GraphNodeKind],
 ) -> Option<usize> {
-    let mut best: Option<(usize, f32)> = None;
-    for edge in edges {
-        let other = if edge.from == child {
-            edge.to
-        } else if edge.to == child {
-            edge.from
-        } else {
-            continue;
-        };
-        if !preferred.contains(&nodes[other].kind) {
-            continue;
+    let child_hash = hash_id(&nodes[child].id);
+    for kind in preferred {
+        let mut best: Option<(usize, f32, u64)> = None;
+        for edge in edges {
+            let other = if edge.from == child {
+                edge.to
+            } else if edge.to == child {
+                edge.from
+            } else {
+                continue;
+            };
+            if nodes[other].kind != *kind {
+                continue;
+            }
+            let tie = splitmix(child_hash ^ hash_id(&nodes[other].id));
+            let better = best.is_none_or(|(_, weight, best_tie)| {
+                edge.weight > weight
+                    || ((edge.weight - weight).abs() < f32::EPSILON && tie < best_tie)
+            });
+            if better {
+                best = Some((other, edge.weight, tie));
+            }
         }
-        if best.is_none_or(|(best_idx, weight)| {
-            edge.weight > weight || ((edge.weight - weight).abs() < f32::EPSILON && other < best_idx)
-        }) {
-            best = Some((other, edge.weight));
+        if let Some((idx, _, _)) = best {
+            return Some(idx);
         }
     }
-    best.map(|(idx, _)| idx)
+    None
 }
 
 fn spread_angles(center: f32, count: usize, span: f32) -> Vec<f32> {
@@ -257,8 +270,8 @@ fn layout_spiderweb(nodes: &mut [GraphNode], edges: &[GraphEdge]) {
         placed[idx] = true;
     }
 
-    // Subnets: hang off their country; unscoped scan contracts sit on their own
-    // evenly spaced ring positions.
+    // Subnets: hang off their country; any unparented subnet gets its own
+    // evenly spaced fallback position.
     let subnet_indices: Vec<usize> = nodes
         .iter()
         .enumerate()
@@ -345,7 +358,7 @@ fn layout_spiderweb(nodes: &mut [GraphNode], edges: &[GraphEdge]) {
 /// Builds a bounded graph (default `max_nodes` around 180) from scan results.
 pub fn build_network_graph(
     found: &[FoundRecord],
-    jobs: &[JobContract],
+    _jobs: &[JobContract],
     stats: &ScanStats,
     max_nodes: usize,
 ) -> NetworkGraph {
@@ -396,10 +409,6 @@ pub fn build_network_graph(
         let bucket = subnet_bucket(&rec.target);
         *subnet_counts.entry(bucket.clone()).or_default() += 1;
         subnet_country.entry(bucket).or_insert(code);
-    }
-    for job in jobs.iter().take(48) {
-        let bucket = subnet_from_job(job);
-        *subnet_counts.entry(bucket).or_default() += job.count;
     }
 
     // Service nodes (all known categories when idle so the web always has structure).
@@ -517,8 +526,6 @@ pub fn build_network_graph(
                 GraphEdgeKind::Host,
                 nodes[subnet_idx].count.max(1) as f32,
             );
-        } else {
-            add_edge(&mut edges, &mut edge_index, 0, subnet_idx, GraphEdgeKind::Backbone, 1.0);
         }
     }
 
@@ -549,6 +556,24 @@ pub fn build_network_graph(
     for ((category, code), weight) in sc.into_iter().take(180) {
         if let (Some(&s), Some(&c)) = (service_index.get(&category), country_index.get(&code)) {
             add_edge(&mut edges, &mut edge_index, s, c, GraphEdgeKind::Geo, weight);
+        }
+    }
+
+    // Mark the same dominant service link per country that the layout uses;
+    // the UI hides the other service-country chords until the node is focused.
+    for &country_idx in country_index.values() {
+        let Some(parent_svc) = best_parent(&edges, &nodes, country_idx, &[GraphNodeKind::Service]) else {
+            continue;
+        };
+        for edge in &mut edges {
+            if edge.kind != GraphEdgeKind::Geo {
+                continue;
+            }
+            let matches = (edge.from == country_idx && edge.to == parent_svc)
+                || (edge.to == country_idx && edge.from == parent_svc);
+            if matches {
+                edge.primary = true;
+            }
         }
     }
 
@@ -670,6 +695,61 @@ mod tests {
         for n in graph.neighbors(0) {
             assert_eq!(graph.nodes[n].kind, GraphNodeKind::Service);
         }
+        // Every service-country edge is either the primary dominant link or hidden secondary.
+        for edge in &graph.edges {
+            let sc = matches!(
+                (graph.nodes[edge.from].kind, graph.nodes[edge.to].kind),
+                (GraphNodeKind::Service, GraphNodeKind::Country)
+                    | (GraphNodeKind::Country, GraphNodeKind::Service)
+            );
+            if sc {
+                assert!(edge.primary);
+            }
+        }
+    }
+
+    #[test]
+    fn multi_service_country_has_exactly_one_primary_link() {
+        let found = vec![
+            rec(Category::Camera, "192.168.1.10", "RU", "Russia"),
+            rec(Category::Camera, "192.168.1.11", "RU", "Russia"),
+            rec(Category::Ssh, "192.168.1.12", "RU", "Russia"),
+        ];
+        let graph = build_network_graph(&found, &[], &ScanStats::default(), 180);
+        let sc: Vec<&GraphEdge> = graph
+            .edges
+            .iter()
+            .filter(|e| {
+                matches!(
+                    (graph.nodes[e.from].kind, graph.nodes[e.to].kind),
+                    (GraphNodeKind::Service, GraphNodeKind::Country)
+                        | (GraphNodeKind::Country, GraphNodeKind::Service)
+                )
+            })
+            .collect();
+        assert_eq!(sc.len(), 2);
+        assert_eq!(sc.iter().filter(|e| e.primary).count(), 1);
+        let primary = sc.iter().find(|e| e.primary).unwrap();
+        let svc = if graph.nodes[primary.from].kind == GraphNodeKind::Service { primary.from } else { primary.to };
+        assert_eq!(graph.nodes[svc].category, Some(Category::Camera));
+        // Host placement must prefer its country over tied service links.
+        let host_idx = graph
+            .nodes
+            .iter()
+            .position(|n| n.id == "host:192.168.1.10")
+            .unwrap();
+        let parent = best_parent(
+            &graph.edges,
+            &graph.nodes,
+            host_idx,
+            &[
+                GraphNodeKind::Country,
+                GraphNodeKind::Subnet,
+                GraphNodeKind::Service,
+            ],
+        )
+        .unwrap();
+        assert_eq!(graph.nodes[parent].kind, GraphNodeKind::Country);
     }
 
     #[test]

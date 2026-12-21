@@ -1,6 +1,6 @@
 [package]
 name = "nesca-rs"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "nesca-rs: a Rust port of the original NESCA 3 network scanner"
 license = "BSD-3-Clause"

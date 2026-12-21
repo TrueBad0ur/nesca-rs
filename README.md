@@ -1,8 +1,18 @@
 # nesca-rs
 
+<p align="center"><img src="assets/icon.png" alt="nesca-rs icon" width="120"></p>
+
 **nesca-rs** is a Rust port of the original [NESCA 3](https://github.com/pantyusha/nesca)
 network scanner — the legendary netstalking scanner — rebuilt from scratch with the
 same cyberpunk desktop interface, buttons and workflow, plus modern internals.
+
+The application icon combines the original NESCA mascot (`assets/nesca-mascot.jpg`)
+with the Rust logo (`assets/rust-logo.svg`) in the corner; `assets/icon.png` is used
+as the window icon and `assets/icon.ico` is embedded into the Windows executable.
+
+## Screenshot
+
+![nesca-rs interface](assets/screenshot.png)
 
 It is an English-only, clean-room Rust implementation: no original C++ code is reused.
 The original repository has no license; this project is an independent port released
@@ -42,7 +52,8 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
 - **Scanner core**: concurrent TCP/HTTP/HTTPS(TLS)/RTSP/FTP/SSH/Telnet probing,
   redirects, proxy support (HTTP + CONNECT), negative-response filtering,
   wordlists embedded from the original (overridable from `<data>/pwd_lists/`,
-  or imported from the UI `:Brute` button).
+  or imported from the UI `:Brute` button). Closing a camera/SSH/FTP/Telnet
+  finding opened from Jobs or Map returns to that overlay.
   HTTPS probing accepts self-signed certificates for scanner targets by default;
   the `TLS:ON/OFF` toggle on the Scan tab enables verified TLS against system CA roots.
 - **Camera discovery and viewing**: HTTP(S) camera pages are fingerprinted by
@@ -93,12 +104,14 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   pans the layout when zoomed larger than the window. `NESCA_UI_SCREEN=WxH` overrides
   display-size detection (useful in Docker/remote sessions).
 - **Network web (`:Net`)**: live concentric spiderweb of the scanned internet.
-  The root links only to services on the inner ring; service nodes connect to
-  country nodes by finding frequency; countries own their subnets (/24 IPv4,
-  /48 IPv6) and hosts on outer rings, with real host-service/host-subnet links.
-  Curved neon strands, guide rings, pan/zoom/Fit, node labels and
-  click-to-inspect details (links + findings). Layout is deterministic and
-  rebuilds when findings change (no random hedgehog spokes).
+  The root links only to services on the inner ring; every country connects to
+  its dominant service by finding frequency, then owns its subnets (/24 IPv4,
+  /48 IPv6) and hosts on outer rings (hosts sit in their country sector).
+  Default view draws only short parent/child strands: secondary
+  service-country chords and host-service links appear while hovering/clicking
+  a node. Curved neon strands, guide rings, pan/zoom/Fit, node labels and
+  click-to-inspect details; layout is deterministic and rebuilds when findings
+  change (no root or cross-sector hedgehog lines).
 - **Camera discovery and viewing**: vendor-aware RTSP/snapshot URL candidates
   (Hikvision, Dahua, Axis, Sony, D-Link, routers, generic ONVIF paths), HTTP
   Basic/Digest and port-554 RTSP Basic/Digest credential brute force, parallel
