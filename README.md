@@ -6,9 +6,10 @@
 network scanner — the legendary netstalking scanner — rebuilt from scratch with the
 same cyberpunk desktop interface, buttons and workflow, plus modern internals.
 
-The application icon combines the original NESCA mascot (`assets/nesca-mascot.jpg`)
-with the Rust logo (`assets/rust-logo.svg`) in the corner; `assets/icon.png` is used
-as the window icon and `assets/icon.ico` is embedded into the Windows executable.
+The application icon is a crisp 512px remaster of the original NESCA `nesca.ico`
+eye/aperture emblem (white C-ring and cyan pupil) with the Rust logo
+(`assets/rust-logo.svg`) badge in the corner; `assets/icon.png` is used as the
+window icon and `assets/icon.ico` is embedded into the Windows executable.
 
 ## Screenshot
 
