@@ -1,0 +1,101 @@
+# syntax=docker/dockerfile:1
+# Multi-platform image (linux/amd64, linux/arm64) built from source with buildx.
+# Tests execute on the build platform; the target binary is cross-compiled for
+# linux/arm64 and validated inside the target Debian runtime (--version) and
+# scratch rootfs loader/file checks.
+
+FROM --platform=$BUILDPLATFORM rust:1-slim@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS builder
+ARG TARGETARCH
+RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 update \
+    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 install -y --no-install-recommends \
+        gcc make pkg-config ca-certificates \
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+        apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross; \
+    fi \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+COPY assets ./assets
+COPY tests ./tests
+RUN cargo test --locked
+RUN mkdir -p /out \
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+        rustup target add aarch64-unknown-linux-gnu \
+        && export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+        && export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
+        && export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+        && cargo build --release --locked --target aarch64-unknown-linux-gnu \
+        && cp target/aarch64-unknown-linux-gnu/release/nesca-rs /out/nesca-rs; \
+    else \
+        cargo build --release --locked \
+        && cp target/release/nesca-rs /out/nesca-rs; \
+    fi
+
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-runtime
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 update \
+    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 install -y --no-install-recommends \
+        libx11-6 libx11-xcb1 libxcb1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+        libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xkb1 \
+        libxkbcommon0 libxkbcommon-x11-0 \
+        libwayland-client0 libwayland-cursor0 \
+        libxrandr2 libxi6 libxcursor1 libxinerama1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 1000 --shell /bin/bash nesca \
+    && mkdir -p /data /results \
+    && chown nesca:nesca /data /results
+
+COPY --from=builder /out/nesca-rs /usr/local/bin/nesca-rs
+RUN chmod 0755 /usr/local/bin/nesca-rs && /usr/local/bin/nesca-rs --version
+
+FROM debian-runtime AS runtime-camera
+RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 update \
+    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg xdg-utils xauth \
+    && rm -rf /var/lib/apt/lists/*
+ENV NESCA_DATA_DIR=/data \
+    NESCA_OUTPUT_DIR=/results \
+    HOME=/home/nesca \
+    XAUTHORITY=/home/nesca/.Xauthority
+WORKDIR /data
+VOLUME ["/data", "/results"]
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/nesca-rs"]
+
+FROM debian-runtime AS rootfs
+ARG TARGETARCH
+RUN mkdir -p /rootfs/usr/local/bin /rootfs/usr/lib /rootfs/usr/share \
+             /rootfs/lib64 /rootfs/etc/ssl/certs /rootfs/data /rootfs/results /rootfs/home/nesca /rootfs/tmp \
+    && cp -a /usr/local/bin/nesca-rs /rootfs/usr/local/bin/nesca-rs \
+    && libdir=$(ls -d /usr/lib/*-linux-gnu | head -1 | xargs basename) \
+    && mkdir -p "/rootfs/usr/lib/${libdir}" \
+    && cp -a "/usr/lib/${libdir}/." "/rootfs/usr/lib/${libdir}/" \
+    && rm -rf "/rootfs/usr/lib/${libdir}/perl" "/rootfs/usr/lib/${libdir}/cmake" \
+    && ln -s usr/lib /rootfs/lib \
+    && (cp -a /usr/lib/ld-linux* /rootfs/usr/lib/ 2>/dev/null || true) \
+    && (if [ -e /lib64/ld-linux-x86-64.so.2 ]; then cp -a /lib64/ld-linux-x86-64.so.2 /rootfs/lib64/; fi) \
+    && cp -a /usr/share/X11 /rootfs/usr/share/ \
+    && cp -a /usr/share/zoneinfo /rootfs/usr/share/ \
+    && cp -a /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/ca-certificates.crt \
+    && printf 'root:x:0:0:root:/root:/bin/sh\nnesca:x:1000:1000:nesca:/home/nesca:/bin/sh\n' > /rootfs/etc/passwd \
+    && printf 'root:x:0:\nnesca:x:1000:\n' > /rootfs/etc/group \
+    && chmod 1777 /rootfs/tmp \
+    && chown 1000:1000 /rootfs/data /rootfs/results /rootfs/home/nesca \
+    && if [ "$TARGETARCH" = "arm64" ]; then \
+         test -x /rootfs/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 && test -L /rootfs/usr/lib/ld-linux-aarch64.so.1; \
+       else \
+         test -e /rootfs/lib64/ld-linux-x86-64.so.2; \
+       fi \
+    && test -x "/rootfs/usr/local/bin/nesca-rs"
+
+FROM scratch AS runtime
+COPY --from=rootfs /rootfs/ /
+ENV PATH=/usr/local/bin \
+    NESCA_DATA_DIR=/data \
+    NESCA_OUTPUT_DIR=/results \
+    HOME=/home/nesca \
+    XAUTHORITY=/home/nesca/.Xauthority
+WORKDIR /data
+VOLUME ["/data", "/results"]
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/nesca-rs"]

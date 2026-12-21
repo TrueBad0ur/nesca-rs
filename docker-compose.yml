@@ -1,0 +1,66 @@
+# Local desktop launch with persistent volumes for lists/results.
+# Default target is runtime-camera (full feature set, includes ffmpeg).
+# Use NESCA_DOCKER_TARGET=runtime for the 92MB minimal image (no embedded ffmpeg).
+# Usage:
+#   mkdir -p data results
+#   docker compose build
+#   docker compose run --rm nesca-rs
+# Camera playback inside the container (larger image with ffmpeg):
+#   NESCA_DOCKER_TARGET=runtime-camera docker compose build
+#   NESCA_DOCKER_TARGET=runtime-camera docker compose run --rm nesca-rs
+# First build the binary locally (./scripts/build-image.sh) so dist/nesca-rs exists.
+# Tests inside Docker (mounts source, caches cargo registry):
+#   docker compose run --rm test
+services:
+  nesca-rs:
+    build:
+      context: .
+      target: ${NESCA_DOCKER_TARGET:-runtime-camera}
+    image: nesca-rs:local
+    environment:
+      DISPLAY: "${DISPLAY:-:0}"
+      NESCA_DATA_DIR: /data
+      NESCA_OUTPUT_DIR: /results
+      XAUTHORITY: /home/nesca/.Xauthority
+      # NESCA_GEOIP_DB: /data/GeoLite2-Country.mmdb
+      # NESCA_GEO_API_URL: http://ip-api.com/json/
+    volumes:
+      - type: bind
+        source: ./data
+        target: /data
+      - type: bind
+        source: ./results
+        target: /results
+      - type: bind
+        source: /tmp/.X11-unix
+        target: /tmp/.X11-unix
+        read_only: true
+      - type: bind
+        source: ${XAUTHORITY:-/dev/null}
+        target: /home/nesca/.Xauthority
+        read_only: true
+    user: "${UID:-1000}:${GID:-1000}"
+    # X11 MIT-SHM needs the host IPC namespace for the software backend.
+    ipc: host
+
+  # Headless test runner using the local source tree (no Xorg needed).
+  test:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    image: nesca-rs-test:local
+    working_dir: /src
+    environment:
+      CARGO_TARGET_DIR: /tmp/target
+    volumes:
+      - type: bind
+        source: .
+        target: /src
+        read_only: true
+      - type: volume
+        source: cargo-registry
+        target: /usr/local/cargo/registry
+    command: ["cargo", "test", "--locked"]
+
+volumes:
+  cargo-registry:

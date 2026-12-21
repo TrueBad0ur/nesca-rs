@@ -1,0 +1,259 @@
+# nesca-rs
+
+**nesca-rs** is a Rust port of the original [NESCA 3](https://github.com/pantyusha/nesca)
+network scanner — the legendary netstalking scanner — rebuilt from scratch with the
+same cyberpunk desktop interface, buttons and workflow, plus modern internals.
+
+It is an English-only, clean-room Rust implementation: no original C++ code is reused.
+The original repository has no license; this project is an independent port released
+under the BSD 3-Clause License (see [LICENSE](LICENSE)).
+
+## Features
+
+- **Same one-window cyberpunk UI**: 500×800 frameless window, IP Scan / DNS Scan /
+  Import / NS-Track tabs, gradient LEDs, neon logo, graph modes, log console and
+  bottom status bar. Rendered entirely on the CPU (`egui_software_backend` +
+  `softbuffer`): no OpenGL, Mesa or GPU driver is required, so it works on
+  servers, VMs and remote X11/Wayland sessions.
+- **IPv4 and IPv6 parity** for targets, CIDR, ranges, import files, DNS masks,
+  result links (`[2001:db8::1]:port`) and HTTP `Host` headers.
+- **Target input**:
+  - IP Scan: `1.2.3.4`, `1.2.3.4-1.2.3.200`, `192.168.0.0/24`, `2001:db8::1`,
+    `2001:db8::1-2001:db8::ff`, `2001:db8::/64`
+  - DNS Scan: original masks `[09][az][0-]`, shorthands `\d`, `\w`, `\l` and TLD
+  - Import: `#`/`//` comments, one IP/range/CIDR per line
+- **Scanner core**: concurrent TCP/HTTP/HTTPS(TLS)/RTSP/FTP/SSH/Telnet probing,
+  redirects, proxy support (HTTP + CONNECT), negative-response filtering,
+  wordlists embedded from the original (overridable from `<data>/pwd_lists/`).
+  HTTPS probing accepts self-signed certificates for scanner targets by default;
+  the `TLS:ON/OFF` toggle on the IP scan tab enables verified TLS against system CA roots.
+- **SSH service discovery**: the default port set includes `22`, `23` and `443`;
+  hosts exposing SSH are recorded with their banner even when no matching
+  credentials are found (banner-only entries open a read-only service view).
+- **Brute force**: HTTP Basic auth, web login forms, FTP, SSH (russh), Telnet.
+  `Max bruting threads` limiter is shared globally across scanner workers.
+  The first SSH list entry stays a honeypot `FAILHIT` canary like the original.
+- **Country geolocation**: offline MaxMind `GeoLite2-Country.mmdb` (place it in
+  the data dir or set `NESCA_GEOIP_DB`) with optional HTTPS API fallback
+  (default `https://ipwho.is/{ip}`, also accepts ip-api.com compatible URLs),
+  DNS/private detection and per-IP caching. Bulk HTTP lookups are opt-out in the
+  NS/Track tab; responses are size-capped.
+- **Service × country map**: `:Map` window with a clickable Natural Earth world
+  map (embedded public-domain GeoJSON), service selector (All / Cameras /
+  Basic Auth / Other / FTP / SSH / Telnet), countries sorted by frequency and a
+  filtered findings list.
+- **UI zoom**: the window auto-fits the current display at startup; header `-`/`+`
+  buttons and `Ctrl+-`/`Ctrl++`/`Ctrl+0` change the scale, and wheel or middle-drag
+  pans the layout when zoomed larger than the window. `NESCA_UI_SCREEN=WxH` overrides
+  display-size detection (useful in Docker/remote sessions).
+- **Network web (`:Net`)**: live force-directed spiderweb of the scanned internet.
+  The root links services, countries, subnets (/24 IPv4, /48 IPv6) and hosts;
+  every finding wires its host to subnet, country and service, while services and
+  countries are connected by frequency. Neon glow edges, animated layout,
+  pan/zoom, node labels and click-to-inspect details (links + findings).
+- **Camera discovery and viewing**: vendor-aware RTSP/snapshot URL candidates
+  (Hikvision, Dahua, Axis, Sony, D-Link, routers, generic ONVIF paths), HTTP
+  Basic/Digest and port-554 RTSP Basic/Digest credential brute force, parallel
+  RTSP `DESCRIBE` probes with SDP codec detection, plus an embedded MJPEG player
+  powered by an `ffmpeg` subprocess (optional `runtime-camera` Docker target;
+  the default image is intentionally minimal and reports a clear error without
+  it). Found camera lines are clickable in the log and open the stream window
+  with credentials prefilled.
+- **Immediate sessions**: found SSH credentials open an authenticated SSH console
+  (auto-runs `id`); found Telnet credentials open a Telnet console with automatic
+  login; found FTP credentials open an FTP browser (clickable from the log, map
+  and Jobs/findings table).
+- **FTP viewer/downloader**: passive-mode FTP browser (EPSV/PASV, MLSD with LIST
+  fallback) with directory navigation, text preview, JPEG/PNG preview and file
+  download into `<output>/downloads/<host>_<port>/`; works with IPv4 and IPv6.
+- **Results**: `results_<date>_<target>/` with `camera.html`, `other.html`,
+  `auth.html`, `ftp.html`, `ssh.html`, `telnet.html`, `results.jsonl` and
+  `summary.json`. All user/server text is HTML-escaped (fixes the original XSS).
+- **Persistence**: UI inputs saved to `<data>/restore.json`; `Jobs` view splits
+  ranges into 1000-IP contracts; `Dataflow` view shows raw request/response traffic.
+- **Optional tracker** (disabled by default): user-configured server + 32-char
+  personal key, JSON batch POST. Nothing is sent to the defunct `d3w.org` hosts.
+
+## Differences from the original
+
+- Original remote version/mailbox/update server and EICAR `.VISHNYA*.exe`
+  generator were deliberately removed (stored XSS/telemetry/antivirus hazards).
+- Hikvision's proprietary Windows `HCNetSDK.dll` is not ported; cameras are
+  handled via RTSP/HTTP fingerprints, stream URL probing and `ffmpeg`.
+- The original `Ping hosts` checkbox exists but ICMP ping was already disabled
+  in the upstream scanner; port probing remains the source of truth.
+- `Max bruting threads` still limits concurrency, but there are no artificial
+  per-attempt delays except `Thread delay` between targets.
+
+## Build and test (no Xorg required for tests)
+
+```bash
+cargo test --locked          # unit + integration tests, headless
+cargo build --release --locked
+./target/release/nesca-rs --version
+./target/release/nesca-rs
+```
+
+Dependencies: Rust 1.85+ (edition 2024), no system libraries for the build.
+Runtime: X11 or Wayland client libraries (the UI is CPU-rendered, no GPU/OpenGL
+required). Embedded camera playback additionally needs `ffmpeg` in `PATH`.
+
+## Data directory
+
+`NESCA_DATA_DIR` (default: current directory) holds:
+
+```
+pwd_lists/
+  login.txt pass.txt ftplogin.txt ftppass.txt wflogin.txt wfpass.txt
+  sshpass.txt negatives.txt
+GeoLite2-Country.mmdb   # optional offline GeoIP database
+restore.json            # saved UI session
+```
+
+Missing lists fall back to embedded defaults from the original NESCA 3.
+`NESCA_OUTPUT_DIR` (default: data dir) receives `results_*` directories.
+The `:Edit filter` button edits `pwd_lists/negatives.txt` and reloads it.
+
+Environment variables:
+
+| Variable | Purpose |
+|---|---|
+| `NESCA_DATA_DIR` | wordlists, `restore.json` (0600), `ssh_known_hosts`, GeoIP DB (default cwd) |
+| `NESCA_OUTPUT_DIR` | results directory (default data dir) |
+| `NESCA_GEOIP_DB` | path to `GeoLite2-Country.mmdb` |
+| `NESCA_GEO_API_URL` | geo API base URL (default `https://ipwho.is/{ip}`) |
+| `NESCA_GEO_LOOKUP` | `0`/`false` disables HTTP geolocation fallback |
+| `NESCA_TLS_VERIFY` | scanner TLS verify toggle is stored in `restore.json` / UI (`TLS:ON`) |
+
+## Docker
+
+Per your workflow the release binary is built and tested locally, then copied
+into the image as `dist/nesca-rs` (no compilation inside Docker).
+`scripts/build-image.sh` runs `cargo test --locked`, `cargo build --release --locked`,
+copies the stripped binary to `dist/` and runs `docker build`.
+
+The default final stage `runtime` is a `scratch` rootfs (~92 MB image, ~11 MB
+stripped binary) containing only the binary, glibc/X11/Wayland client libraries,
+CA roots, XKB data and zoneinfo — the CPU renderer needs no OpenGL/Mesa. There is no shell
+in the minimal image (by design). The optional `runtime-camera` stage is Debian
+based and adds `ffmpeg`, `xdg-utils` and `xauth` for embedded camera playback;
+`docker-compose.yml` defaults to it and accepts `NESCA_DOCKER_TARGET=runtime`
+for the minimal image. The single-arch `Dockerfile` packages the prebuilt amd64
+`dist/nesca-rs` and fails fast for non-amd64 targets; use `Dockerfile.multiarch`
+for arm64.
+
+`Dockerfile.multiarch` builds the same minimal image for `linux/amd64` and
+`linux/arm64` from source under Docker buildx (tests run on the build platform,
+arm64 is cross-compiled with `gcc-aarch64-linux-gnu`, executed with `--version`
+inside the target Debian runtime, and the scratch rootfs loader/binary is checked).
+`scripts/build-multiarch.sh` writes an OCI archive by default or pushes with
+`PUSH=1 IMAGE=...`. You can also run the single-arch source build with:
+`docker buildx build --platform linux/arm64 -f Dockerfile.multiarch .`. The default final stage `runtime` is minimal and omits `ffmpeg`; the
+optional `runtime-camera` stage adds `ffmpeg`, `xdg-utils` and `xauth` for
+embedded camera playback inside the container. Release builds use
+`opt-level="z"`, fat LTO, single codegen unit and `strip=true`, and the embedded
+world-map GeoJSON is minified (~180 KB).
+
+```bash
+# Local tests + release binary + minimal image
+./scripts/build-image.sh
+
+# Or manually:
+cargo test --locked && cargo build --release --locked
+mkdir -p dist && cp target/release/nesca-rs dist/nesca-rs
+docker build -t nesca-rs:local .
+
+# Optional larger runtime with ffmpeg camera playback
+docker build --target runtime-camera -t nesca-rs:camera .
+
+# Multi-platform build (linux/amd64 + linux/arm64), from source via buildx:
+BUILDX_BUILDER=multi ./scripts/build-multiarch.sh
+# -> dist/nesca-rs-multiarch.oci.tar (OCI image index with both platforms)
+# Push to a registry instead:
+PUSH=1 IMAGE=registry.example.com/nesca-rs:latest BUILDX_BUILDER=multi ./scripts/build-multiarch.sh
+
+# Headless tests inside a Rust container (no Xorg needed)
+docker compose run --rm test
+
+# Smoke test
+docker run --rm nesca-rs:local --version
+
+# Run GUI on an X11 desktop
+docker run --rm -it \
+  -e DISPLAY=$DISPLAY \
+  -e XAUTHORITY=/home/nesca/.Xauthority \
+  -v /tmp/.X11-unix:/tmp/.X11-unix:ro \
+  -v "$XAUTHORITY:/home/nesca/.Xauthority:ro" \
+  -v "$PWD/data:/data" -v "$PWD/results:/results" \
+  nesca-rs:local
+```
+
+### Compose with local volumes
+
+`docker-compose.yml` bind-mounts local `./data` and `./results` directories
+(persistent wordlists, restore state, GeoIP DB and HTML/JSON logs).
+
+```bash
+mkdir -p data results
+./scripts/build-image.sh --network=host   # builds dist/nesca-rs + minimal scratch image
+docker compose build
+docker compose run --rm nesca-rs        # full GUI (camera playback via ffmpeg)
+docker compose run --rm test            # headless cargo test in rust:1-slim
+
+# Minimal 92MB image without embedded ffmpeg:
+NESCA_DOCKER_TARGET=runtime docker compose build
+NESCA_DOCKER_TARGET=runtime docker compose run --rm nesca-rs
+```
+
+For headless servers use `docker compose run --rm test` (tests need no Xorg).
+For a remote desktop, start Xvfb + noVNC/xpra inside your own wrapper and point
+`DISPLAY` at it, or run the native binary on a desktop machine.
+
+## Architecture
+
+| Module | Responsibility |
+|---|---|
+| `ip` | IPv4/IPv6 parsing, CIDR/ranges, import files, DNS mask iterator |
+| `ports` | default port set and parser |
+| `wordlists` | embedded/overridden credential and negative lists |
+| `fingerprint` | HTTP/RTSP/FTP/SSH parsing, camera/router signatures, HTML escaping |
+| `net` | TCP, HTTP/TLS (rustls), proxy, RTSP/banner probes |
+| `auth` | HTTP/RTSP Basic/Digest challenge parsing and MD5 Authorization |
+| `image_decode` | bounded JPEG/PNG decoding for remote previews and camera frames |
+| `brute` | global brute limiter, Basic/webform/FTP/SSH brute helpers |
+| `terminal` | Telnet brute and interactive Telnet client |
+| `ftp` | Passive FTP client: login, MLSD/LIST, RETR, listing parsers |
+| `ssh` | russh password auth + command execution |
+| `geo` | MaxMind DB / HTTP geolocation resolver with cache |
+| `analytics` | service/country aggregation, Natural Earth map + point lookup |
+| `netmap` | force-directed internet topology graph, subnet bucketing, layout |
+| `camera` | vendor stream candidates, RTSP DESCRIBE probe, SDP codec detection |
+| `player` | ffmpeg MJPEG process, SOI/EOI frame splitter, JPEG→RGBA |
+| `scanner` | target planner, worker pool, probes, stats, logs, results |
+| `results` | escaped HTML/JSONL result files and summary |
+| `tracker` | optional JSON batch upload |
+| `config` | `restore.json` session persistence |
+| `app` | testable UI state/actions, log/map/camera/SSH/Telnet windows |
+| `ui` + `theme` | egui cyberpunk frontend and visualizers |
+
+## Tests
+
+`cargo test --locked` covers parsers (IPv4/IPv6, DNS masks, imports, ports),
+fingerprints, HTTP/TLS parsing, Basic/webform/FTP/SSH/Telnet brute against local
+mock servers, geolocation, map aggregation and point-in-polygon, camera RTSP
+probing, MJPEG extraction, result escaping/writing, tracker upload, session
+restore and headless `AppState` transitions including IPv6 scanning and
+cancellation. No external network access is required for the test suite.
+
+## License
+
+BSD 3-Clause License. Copyright (c) 2026, TrueBad0ur. See [LICENSE](LICENSE).
+
+## Dependency notes
+
+- `egui` stays on 0.34.x because `egui_software_backend 0.0.3` requires egui 0.34;
+  upgrade both together when a newer backend is released.
+- OSV currently reports informational unmaintained advisories `RUSTSEC-2026-0543`
+  (`chrono 0.4.46`) and `RUSTSEC-2026-0192` (transitive `ttf-parser 0.25.1`); no
+  fixed version exists in those advisories. Replacing `chrono` requires adding a
+  time dependency, and `ttf-parser` follows the `egui` upgrade.

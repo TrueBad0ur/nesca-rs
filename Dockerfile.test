@@ -1,0 +1,6 @@
+# Test image for `docker compose run --rm test` (source is bind-mounted at /src).
+FROM rust:1-slim@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819
+RUN apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 update \
+    && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20 install -y --no-install-recommends make pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
