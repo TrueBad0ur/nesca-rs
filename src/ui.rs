@@ -308,8 +308,10 @@ fn configure_fonts(ctx: &egui::Context) {
     });
 }
 
+const FONT_SCALE: f32 = 1.08;
+
 fn font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Proportional)
+    FontId::new(size * FONT_SCALE, FontFamily::Proportional)
 }
 
 fn category_color(category: Category) -> Color32 {
@@ -716,7 +718,7 @@ impl NescaApp {
             if self.state.tracker_ok { Color32::BLACK } else { MUTED },
         );
         if status.clicked() {
-            self.state.session.tab = 3;
+            self.state.switch_tab(3);
             if !self.state.is_running() {
                 self.state.log(
                     LogLevel::Notify,
@@ -777,8 +779,8 @@ impl NescaApp {
                 i == current,
                 7.5,
             );
-            if resp.clicked() && i != current {
-                self.state.session.tab = i;
+            if resp.clicked() {
+                self.state.switch_tab(i);
             }
         }
         // Divider line under header.

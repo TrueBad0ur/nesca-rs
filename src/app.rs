@@ -884,18 +884,40 @@ impl AppState {
         }
     }
 
-    pub fn open_map(&mut self) {
-        self.map_window = !self.map_window;
-        if self.map_window {
-            self.net_window = false;
+    fn close_overlay_panels(&mut self) {
+        self.job_window = false;
+        self.dataflow_window = false;
+        self.map_window = false;
+        self.net_window = false;
+        self.edit_filter_open = false;
+        self.file_picker_open = false;
+    }
+
+    fn close_all_windows_for_navigation(&mut self) {
+        self.close_overlay_panels();
+        self.close_record_window();
+    }
+
+    /// Switches the main IP/DNS/Import/NS-Track page and dismisses any open
+    /// overlay panels or console windows so the page is actually visible.
+    pub fn switch_tab(&mut self, tab: usize) {
+        if tab > 3 {
+            return;
         }
+        self.session.tab = tab;
+        self.close_all_windows_for_navigation();
+    }
+
+    pub fn open_map(&mut self) {
+        let open = !self.map_window;
+        self.close_all_windows_for_navigation();
+        self.map_window = open;
     }
 
     pub fn toggle_net_window(&mut self) {
-        self.net_window = !self.net_window;
-        if self.net_window {
-            self.map_window = false;
-        }
+        let open = !self.net_window;
+        self.close_all_windows_for_navigation();
+        self.net_window = open;
     }
 
     pub fn select_map_service(&mut self, service: MapService) {
@@ -909,6 +931,7 @@ impl AppState {
     /// Opens the appropriate action window for a clickable finding.
     pub fn open_record(&mut self, record: &FoundRecord) {
         self.dismiss_ssh_service();
+        self.close_overlay_panels();
         match record.category {
             Category::Camera => self.open_camera_record(record.clone()),
             Category::Ssh => self.open_ssh_service_record(record.clone()),
@@ -1648,14 +1671,23 @@ impl AppState {
     }
 
     pub fn toggle_job_window(&mut self) {
-        self.job_window = !self.job_window;
+        let open = !self.job_window;
+        self.close_all_windows_for_navigation();
+        self.job_window = open;
     }
 
     pub fn toggle_dataflow_window(&mut self) {
-        self.dataflow_window = !self.dataflow_window;
+        let open = !self.dataflow_window;
+        self.close_all_windows_for_navigation();
+        self.dataflow_window = open;
     }
 
     pub fn open_edit_filter(&mut self) {
+        if self.edit_filter_open {
+            self.cancel_edit_filter();
+            return;
+        }
+        self.close_all_windows_for_navigation();
         self.filter_text = self.wordlists.negatives_text();
         self.edit_filter_open = true;
     }
@@ -1683,6 +1715,7 @@ impl AppState {
     }
 
     pub fn open_file_picker(&mut self) {
+        self.close_all_windows_for_navigation();
         let mut entries = Vec::new();
         if let Ok(read_dir) = std::fs::read_dir(&self.data_dir) {
             for entry in read_dir.flatten() {

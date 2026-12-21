@@ -41,6 +41,49 @@ fn record(category: Category, target: &str, port: u16) -> FoundRecord {
 }
 
 #[test]
+fn overlay_panels_are_exclusive_and_tabs_return_to_main_page() {
+    let (_dir, mut app) = temp_app();
+    app.open_edit_filter();
+    assert!(app.edit_filter_open);
+    app.toggle_job_window();
+    assert!(app.job_window);
+    assert!(!app.edit_filter_open);
+    assert!(!app.dataflow_window);
+    assert!(!app.map_window);
+    assert!(!app.net_window);
+
+    app.open_map();
+    assert!(app.map_window);
+    assert!(!app.job_window);
+
+    app.toggle_net_window();
+    assert!(app.net_window);
+    assert!(!app.map_window);
+
+    app.toggle_dataflow_window();
+    assert!(app.dataflow_window);
+    assert!(!app.net_window);
+
+    // Clicking a main tab (even the one already selected) must close overlays.
+    app.switch_tab(0);
+    assert_eq!(app.session.tab, 0);
+    assert!(!app.edit_filter_open);
+    assert!(!app.job_window);
+    assert!(!app.dataflow_window);
+    assert!(!app.map_window);
+    assert!(!app.net_window);
+
+    app.open_map();
+    app.switch_tab(0);
+    assert!(!app.map_window);
+    assert_eq!(app.session.tab, 0);
+
+    app.open_edit_filter();
+    app.open_edit_filter();
+    assert!(!app.edit_filter_open, "active Edit filter button toggles it closed");
+}
+
+#[test]
 fn camera_window_probes_and_stops_player() {
     let (_dir, mut app) = temp_app();
     let rec = record(Category::Camera, "2001:db8::1", 554);

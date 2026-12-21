@@ -15,9 +15,10 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   bottom status bar. Drag the header to move the window (native Win32 drag on
   Windows). Rendered entirely on the CPU (`egui_software_backend` +
   `softbuffer`): no OpenGL, Mesa or GPU driver is required, so it works on
-  servers, VMs and remote X11/Wayland sessions. The UI uses the bundled regular
-  terminal font DejaVu Sans Mono (see `assets/terminal_font.LICENSE.txt`); the
-  `:Edit filter` dialog uses a clipped, scrollable editor for long negative lists.
+  servers, VMs and remote X11/Wayland sessions. The UI uses the bundled thin
+  pixel-style terminal font Terminus (TTF) 4.46.0 (see
+  `assets/terminal_font.LICENSE.txt`); the `:Edit filter` dialog uses a clipped,
+  scrollable editor for long negative lists.
   The `T` square left of the window buttons is the NS-Track upload indicator
   (black = inactive, green = last upload OK; click opens the NS/Track tab).
 - **Secret LED row**: the eight tiny gradient LEDs in the header are the original
