@@ -152,11 +152,31 @@ fn parse_dimensions(spec: &str) -> Option<(f32, f32)> {
     (w >= 320.0 && h >= 200.0).then_some((w, h))
 }
 
+fn env_display_size() -> Option<(f32, f32)> {
+    std::env::var("NESCA_UI_SCREEN")
+        .ok()
+        .and_then(|spec| parse_dimensions(&spec))
+}
+
+#[cfg(target_os = "windows")]
 fn detect_display_size() -> Option<(f32, f32)> {
-    if let Ok(spec) = std::env::var("NESCA_UI_SCREEN") {
-        if let Some(size) = parse_dimensions(&spec) {
-            return Some(size);
-        }
+    if let Some(size) = env_display_size() {
+        return Some(size);
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    if width >= 320 && height >= 200 {
+        Some((width as f32, height as f32))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn detect_display_size() -> Option<(f32, f32)> {
+    if let Some(size) = env_display_size() {
+        return Some(size);
     }
     let output = std::process::Command::new("xrandr")
         .arg("--current")
@@ -182,6 +202,15 @@ fn detect_display_size() -> Option<(f32, f32)> {
         }
     }
     None
+}
+
+fn open_external_url(url: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
+    #[cfg(not(target_os = "windows"))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
 
 fn configure_fonts(ctx: &egui::Context) {
@@ -1728,7 +1757,7 @@ impl NescaApp {
             }
             if button(ui, rect_at(origin, 294.0, 358.0, 120.0, 20.0), "Open external", TEXT, true, false, 7.5).clicked() {
                 if let Some(url) = &view.selected_stream {
-                    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+                    open_external_url(url);
                     ui.ctx().copy_text(url.clone());
                     view.message = Some(format!("URL copied / opening externally: {url}"));
                 }

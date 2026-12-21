@@ -95,8 +95,28 @@ cargo build --release --locked
 ```
 
 Dependencies: Rust 1.85+ (edition 2024), no system libraries for the build.
-Runtime: X11 or Wayland client libraries (the UI is CPU-rendered, no GPU/OpenGL
-required). Embedded camera playback additionally needs `ffmpeg` in `PATH`.
+Runtime: X11 or Wayland client libraries on Linux (the UI is CPU-rendered, no
+GPU/OpenGL required). Embedded camera playback additionally needs `ffmpeg` in `PATH`.
+
+## Windows
+
+Prebuilt Windows x64 executables are published in GitHub Releases
+(`nesca-rs-<version>-windows-x86_64.exe` and a `.zip` with `LICENSE` and
+`README.md`). Download, unpack and run `nesca-rs.exe`; no installer or extra
+runtime DLLs are required on Windows 10/11 x64.
+
+- The UI uses the same CPU software renderer and cyberpunk layout as Linux.
+  Display size for auto-fit detection is read from `GetSystemMetrics`, with
+  `NESCA_UI_SCREEN=WxH` as an override.
+- Camera stream playback needs `ffmpeg.exe` placed next to `nesca-rs.exe` or in
+  `PATH`; all other scanner, console, FTP and map features work without it.
+- `NESCA_DATA_DIR`, `NESCA_OUTPUT_DIR` and `restore.json` behave the same as on
+  Linux (default data directory is the current working directory).
+- The executable is unsigned, so Windows SmartScreen may show a warning on first
+  launch.
+
+Cross-compiling for Windows from Linux uses `rust:1-slim` with
+`x86_64-pc-windows-gnu`, `gcc-mingw-w64-x86-64` and `cargo build --release --locked --target x86_64-pc-windows-gnu`.
 
 ## Data directory
 

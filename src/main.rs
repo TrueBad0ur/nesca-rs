@@ -1,3 +1,5 @@
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
+
 use nesca_rs::app::AppState;
 use std::path::PathBuf;
 
