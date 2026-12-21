@@ -2677,26 +2677,36 @@ impl NescaApp {
             Stroke::new(1.0, Color32::from_rgb(120, 120, 120)),
             StrokeKind::Inside,
         );
-        let (mut up, mut refresh, mut open, mut download, mut close) = (false, false, false, false, false);
+        let (mut up, mut refresh, mut open, mut download, mut close, mut connect) =
+            (false, false, false, false, false, false);
         let mut select_idx: Option<usize> = None;
         {
             let Some(view) = &mut self.state.ftp_window else {
                 return;
             };
             let host = crate::ip::bracket_host(&view.record.target);
-            let user = view.record.login.clone().unwrap_or_default();
             let _ = text(
                 painter,
                 rect.min.x + 12.0,
                 rect.min.y + 16.0,
                 Align2::LEFT_CENTER,
                 format!(
-                    "FTP BROWSER :: {}@{}:{}  [{}]",
-                    user, host, view.record.port, view.record.country_code
+                    "FTP BROWSER :: {}:{}  [{}]",
+                    host, view.record.port, view.record.country_code
                 ),
                 8.5,
                 TEXT,
             );
+            input_field_ui(ui, origin, 250.0, 82.0, 66.0, 16.0, &mut view.user_input, 6.5, false)
+                .on_hover_text("FTP username (default anonymous)");
+            input_field_ui(ui, origin, 318.0, 82.0, 66.0, 16.0, &mut view.password_input, 6.5, false)
+                .on_hover_text("FTP password");
+            if button(ui, rect_at(origin, 386.0, 81.0, 62.0, 18.0), "Connect", GREEN, true, false, 6.0)
+                .on_hover_text("Apply credentials and list /")
+                .clicked()
+            {
+                connect = true;
+            }
             if button(ui, rect_at(origin, 456.0, 82.0, 16.0, 16.0), "X", TEXT, true, false, 7.0).clicked() {
                 close = true;
             }
@@ -2957,7 +2967,9 @@ impl NescaApp {
                 view.selected = Some(idx);
             }
         }
-        if up {
+        if connect {
+            self.state.ftp_connect();
+        } else if up {
             self.state.ftp_up();
         }
         if refresh {

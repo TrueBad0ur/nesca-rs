@@ -1073,6 +1073,7 @@ fn scan_ftp_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
         stats.bytes_recv += raw.len() as u64;
         stats.activity += 1;
     }
+    let mut recorded = false;
     if shared.limiter.max() > 0 && !shared.wordlists.ftp_login.is_empty() && !shared.wordlists.ftp_pass.is_empty() {
         let tx = &shared.tx;
         let target_label = format!("{host}:{port}");
@@ -1121,7 +1122,31 @@ fn scan_ftp_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
                 format!("[FTP]: ftp://{user}:{pass}@{host}:{port} ({ftp_banner})"),
                 Category::Ftp,
             );
+            recorded = true;
         }
+    }
+    if !recorded {
+        shared.stats.lock().unwrap().ftp += 1;
+        let record = build_record(
+            shared,
+            host,
+            port,
+            Category::Ftp,
+            banner.clone(),
+            "FTP service".to_string(),
+            banner.clone(),
+            None,
+            None,
+            Some(format!("ftp://{}:{port}/", bracket_host(host))),
+            raw.len(),
+            "UTF-8".to_string(),
+        );
+        save_record(
+            shared,
+            record,
+            format!("[FTP] {host}:{port} Banner: {banner} (no credentials)"),
+            Category::Ftp,
+        );
     }
     PortScanOutcome {
         responded: true,
@@ -1960,6 +1985,42 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, EngineEvent::Log(l) if l.record.is_some())));
         assert_eq!(shared.stats.lock().unwrap().ftp, 1);
         assert!(results_dir.join("ftp.html").is_file());
+    }
+
+    #[test]
+    fn ftp_service_handler_saves_banner_without_credentials() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_s = Arc::clone(&stop);
+        let server = thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            while !stop_s.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.write_all(b"220 NESCA FTP ready\r\n");
+                        let _ = stream.flush();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let (shared, rx, _) = test_shared(&dir, port, lists(false, false), 0);
+        let outcome = scan_ftp_port(&shared, "127.0.0.1", port);
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+        assert!(outcome.responded);
+        let events = collect(&rx);
+        assert!(events.iter().any(|e| matches!(e, EngineEvent::Found(r)
+            if r.category == Category::Ftp
+                && r.login.is_none()
+                && r.summary == "FTP service"
+                && r.detail.contains("NESCA FTP"))));
+        assert_eq!(shared.stats.lock().unwrap().ftp, 1);
     }
 
     #[test]

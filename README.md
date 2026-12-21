@@ -55,6 +55,10 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   video canvas. HTTPS probing uses TLS on `443` and `8443`; `TLS:OFF` still
   encrypts but skips certificate verification, while `TLS:ON` verifies against
   system CA roots.
+- **FTP viewer**: FTP banners are recorded during discovery-only scans even
+  without credentials; clicking an FTP finding opens the browser with editable
+  username/password fields (`anonymous` / `guest` defaults) and a `Connect`
+  button, plus directory navigation, preview and download.
 - **SSH service discovery**: the default port set includes `22`, `23` and `443`;
   hosts exposing SSH are recorded with their banner even when no matching
   credentials are found. Clicking an SSH finding opens its action panel.

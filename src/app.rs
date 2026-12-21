@@ -108,6 +108,8 @@ pub enum FtpPreview {
 
 pub struct FtpView {
     pub record: FoundRecord,
+    pub user_input: String,
+    pub password_input: String,
     pub cwd: String,
     pub entries: Vec<FtpEntry>,
     pub selected: Option<usize>,
@@ -1370,7 +1372,14 @@ impl AppState {
         self.ssh_rx = None;
         self.telnet_window = None;
         self.ftp_rx = None;
-        let user = record.login.clone().unwrap_or_default();
+        let user = record
+            .login
+            .clone()
+            .unwrap_or_else(|| "anonymous".to_string());
+        let pass = record
+            .password
+            .clone()
+            .unwrap_or_else(|| "guest".to_string());
         let host = record.target.clone();
         let port = record.port;
         self.log(
@@ -1379,6 +1388,8 @@ impl AppState {
         );
         self.ftp_window = Some(FtpView {
             record,
+            user_input: user,
+            password_input: pass,
             cwd: "/".to_string(),
             entries: Vec::new(),
             selected: None,
@@ -1395,9 +1406,24 @@ impl AppState {
         Some((
             view.record.target.clone(),
             view.record.port,
-            view.record.login.clone().unwrap_or_default(),
-            view.record.password.clone().unwrap_or_default(),
+            view.user_input.trim().to_string(),
+            view.password_input.clone(),
         ))
+    }
+
+    pub fn ftp_connect(&mut self) {
+        if let Some(view) = &mut self.ftp_window {
+            let user = view.user_input.trim().to_string();
+            view.record.login = (!user.is_empty()).then_some(user);
+            view.record.password = (!view.password_input.is_empty()).then(|| view.password_input.clone());
+            view.cwd = "/".to_string();
+            view.entries.clear();
+            view.selected = None;
+            view.preview = None;
+            view.preview_seq = view.preview_seq.wrapping_add(1);
+            view.message = Some("Connecting...".to_string());
+        }
+        self.spawn_ftp_list("/".to_string());
     }
 
     fn spawn_ftp_list(&mut self, cwd: String) {
