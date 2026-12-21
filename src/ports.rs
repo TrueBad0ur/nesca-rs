@@ -19,7 +19,7 @@ pub const SERVICE_PRESETS: &[ServicePreset] = &[
     ServicePreset {
         id: "cameras",
         label: "Cameras",
-        ports: "80,443,554,8000,8080,8081,8443,34567,37777,9000",
+        ports: "80,443,554,8000,8080,8081,8082,8443,34567,37777,9000",
     },
     ServicePreset { id: "ssh", label: "SSH", ports: "22" },
     ServicePreset { id: "ftp", label: "FTP", ports: "21" },
@@ -112,6 +112,7 @@ mod tests {
         let cameras = ports_for_presets(&["cameras".to_string()]);
         assert!(cameras.split(',').any(|p| p == "554"));
         assert!(cameras.split(',').any(|p| p == "8000"));
+        assert!(cameras.split(',').any(|p| p == "8082"));
         let camera_http = ports_for_presets(&["cameras".to_string(), "http".to_string()]);
         let parsed = parse_ports(&camera_http).unwrap();
         assert_eq!(parsed.iter().filter(|p| **p == 80).count(), 1);

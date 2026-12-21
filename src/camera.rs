@@ -175,21 +175,21 @@ pub fn candidate_stream_urls(
         };
         let mut paths: Vec<(String, &'static str)> = Vec::new();
         if lower_vendor.contains("hikvision") {
-            paths.push(("/ISAPI/Streaming/channels/101/picture".into(), "Hikvision snapshot"));
-            paths.push(("/Streaming/Channels/101/picture".into(), "Hikvision snapshot alt"));
+            paths.push(("/ISAPI/Streaming/channels/101/picture".into(), "Hikvision still"));
+            paths.push(("/Streaming/Channels/101/picture".into(), "Hikvision still alt"));
         } else if lower_vendor.contains("axis") {
             paths.push(("/mjpg/video.mjpg".into(), "Axis MJPEG"));
             paths.push(("/axis-cgi/mjpg/video.cgi".into(), "Axis CGI MJPEG"));
-            paths.push(("/axis-cgi/jpg/image.cgi".into(), "Axis snapshot"));
+            paths.push(("/axis-cgi/jpg/image.cgi".into(), "Axis still"));
         } else if lower_vendor.contains("mobotix") {
             paths.push((
                 "/cgi-bin/faststream.jpg?stream=half&fps=15".into(),
                 "Mobotix faststream",
             ));
-            paths.push(("/cgi-bin/image.jpg".into(), "Mobotix snapshot"));
+            paths.push(("/cgi-bin/image.jpg".into(), "Mobotix still"));
         } else if lower_vendor.contains("dahua") {
-            paths.push(("/snapshot.jpg".into(), "Dahua snapshot"));
-            paths.push(("/onvif-http/snapshot".into(), "ONVIF snapshot"));
+            paths.push(("/snapshot.jpg".into(), "Dahua still"));
+            paths.push(("/onvif-http/snapshot".into(), "ONVIF still"));
         } else {
             paths.push((format!("/videostream.cgi?{cred_query}"), "MJPEG videostream"));
             paths.push(("/mjpg/video.mjpg".into(), "MJPEG mjpg"));
@@ -199,9 +199,9 @@ pub fn candidate_stream_urls(
                 "/cgi-bin/faststream.jpg?stream=half&fps=15".into(),
                 "Mobotix faststream",
             ));
-            paths.push(("/snapshot.jpg".into(), "Snapshot"));
-            paths.push(("/tmpfs/auto.jpg".into(), "Snapshot auto"));
-            paths.push(("/onvif-http/snapshot".into(), "ONVIF snapshot"));
+            paths.push(("/snapshot.jpg".into(), "Still snapshot"));
+            paths.push(("/tmpfs/auto.jpg".into(), "Still auto"));
+            paths.push(("/onvif-http/snapshot".into(), "Still ONVIF"));
         }
         for (path, label) in paths {
             let url = format!("http://{auth}{bracketed}:{found_port}{path}");
@@ -473,6 +473,7 @@ mod tests {
         assert!(generic.iter().any(|c| c.url.contains("/mjpg/video.mjpg")));
         let axis = candidate_stream_urls("Axis", "10.0.0.5", 8082, None, None);
         assert!(axis[0].url.ends_with(":8082/mjpg/video.mjpg"));
+        assert!(axis.iter().any(|c| c.label.contains("still")));
         let mobotix = candidate_stream_urls("Mobotix", "10.0.0.5", 80, None, None);
         assert!(mobotix[0].url.contains("/cgi-bin/faststream.jpg"));
         let with_creds = candidate_stream_urls("IP Camera", "10.0.0.5", 80, Some("demo"), Some("p w"));

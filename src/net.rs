@@ -493,6 +493,98 @@ pub fn probe_http(
     Ok(ProbeOutput { request, response })
 }
 
+/// Streaming HTTP response body (used by the native MJPEG/snapshot camera player).
+pub struct HttpBodyStream {
+    conn: Conn,
+    prefix: Vec<u8>,
+    prefix_pos: usize,
+    pub status: u16,
+    pub content_type: String,
+    pub content_length: Option<usize>,
+}
+
+impl Read for HttpBodyStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.prefix_pos < self.prefix.len() {
+            let available = &self.prefix[self.prefix_pos..];
+            let take = available.len().min(buf.len());
+            buf[..take].copy_from_slice(&available[..take]);
+            self.prefix_pos += take;
+            return Ok(take);
+        }
+        self.conn.read(buf)
+    }
+}
+
+/// Opens an HTTP(S) GET request and returns the streaming body without waiting
+/// for connection close (needed for multipart/x-mixed-replace MJPEG streams).
+pub fn open_http_stream(
+    host: &str,
+    port: u16,
+    path: &str,
+    use_tls: bool,
+    cfg: &NetConfig,
+    authorization: Option<&str>,
+) -> Result<HttpBodyStream, String> {
+    let deadline = Instant::now() + cfg.timeout;
+    let (mut conn, _) = open_connection(host, port, use_tls, cfg, None)?;
+    let path = if path.is_empty() { "/" } else { path };
+    let mut request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {}:{port}\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:35.0) Gecko/20100101 Firefox/35.0\r\nAccept: */*\r\nConnection: close\r\n",
+        bracket_host(host)
+    );
+    if let Some(auth) = authorization {
+        request.push_str(&format!("Authorization: {auth}\r\n"));
+    }
+    request.push_str("\r\n");
+    write_all_deadline(&mut conn, request.as_bytes(), deadline, None)
+        .map_err(|e| format!("HTTP request write failed: {e}"))?;
+    let raw = read_until_deadline(&mut conn, 64 * 1024, deadline, None, |buf| {
+        buf.windows(4).any(|w| w == b"\r\n\r\n")
+    })
+    .map_err(|e| format!("HTTP header read failed: {e}"))?;
+    let Some(head_end) = raw.windows(4).position(|w| w == b"\r\n\r\n") else {
+        return Err("HTTP header incomplete".to_string());
+    };
+    let head = String::from_utf8_lossy(&raw[..head_end]);
+    let mut lines = head.lines();
+    let first = lines.next().unwrap_or("");
+    if !first.starts_with("HTTP/") {
+        return Err(format!("not an HTTP response: {first}"));
+    }
+    let status: u16 = first
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| format!("invalid HTTP status line: {first}"))?;
+    let mut content_type = String::new();
+    let mut content_length = None;
+    for line in lines {
+        if let Some((key, value)) = line.split_once(':') {
+            let key = key.trim().to_ascii_lowercase();
+            let value = value.trim();
+            if key == "content-type" {
+                content_type = value.to_string();
+            } else if key == "content-length" {
+                content_length = value.parse().ok();
+            }
+        }
+    }
+    if !(200..300).contains(&status) {
+        return Err(format!("HTTP {status}"));
+    }
+    let _ = conn.set_read_timeout(Some(cfg.timeout));
+    let prefix = raw[head_end + 4..].to_vec();
+    Ok(HttpBodyStream {
+        conn,
+        prefix,
+        prefix_pos: 0,
+        status,
+        content_type,
+        content_length,
+    })
+}
+
 /// RTSP DESCRIBE/OPTIONS probe for port 554 and similar services.
 pub fn probe_rtsp(
     host: &str,

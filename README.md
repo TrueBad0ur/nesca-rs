@@ -50,11 +50,14 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   camera pages are still recorded when vendor signatures are present even if no
   credentials match. Clicking a camera opens stream candidates (vendor RTSP
   paths plus HTTP MJPEG/snapshot paths such as `/videostream.cgi`,
-  `/mjpg/video.mjpg`, `/axis-cgi/mjpg/video.cgi`, `/cgi-bin/faststream.jpg`) and
-  `Play stream` transcodes RTSP or HTTP MJPEG through `ffmpeg` into the built-in
-  video canvas. HTTPS probing uses TLS on `443` and `8443`; `TLS:OFF` still
-  encrypts but skips certificate verification, while `TLS:ON` verifies against
-  system CA roots.
+  `/mjpg/video.mjpg`, `/axis-cgi/mjpg/video.cgi`, `/cgi-bin/faststream.jpg`).
+  `Play stream` handles HTTP(S) MJPEG and snapshots natively in Rust (no ffmpeg
+  required); RTSP playback still uses `ffmpeg` from `PATH`. The Cameras preset
+  includes port `8082` (Axis alternate web port). Still-image candidates are
+  labeled `... still`; `Open external` opens the camera web page for them rather
+  than a single JPEG. HTTPS probing uses TLS on `443` and `8443`; `TLS:OFF`
+  still encrypts but skips certificate verification, while `TLS:ON` verifies
+  against system CA roots.
 - **FTP viewer**: FTP banners are recorded during discovery-only scans even
   without credentials; clicking an FTP finding opens the browser with editable
   username/password fields (`anonymous` / `guest` defaults) and a `Connect`

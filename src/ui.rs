@@ -2167,11 +2167,19 @@ impl NescaApp {
             if button(ui, rect_at(origin, 196.0, 358.0, 94.0, 20.0), "Copy URL", TEXT, true, false, 7.5).clicked() {
                 copy = true;
             }
-            if button(ui, rect_at(origin, 294.0, 358.0, 120.0, 20.0), "Open external", TEXT, true, false, 7.5).clicked() {
+            if button(ui, rect_at(origin, 294.0, 358.0, 120.0, 20.0), "Open external", TEXT, true, false, 7.5)
+                .on_hover_text("Open selected stream URL; a still-image candidate opens the camera web page")
+                .clicked()
+            {
                 if let Some(url) = &view.selected_stream {
-                    open_external_url(url);
-                    ui.ctx().copy_text(url.clone());
-                    view.message = Some(format!("URL copied / opening externally: {url}"));
+                    let target = if is_still_image_url(url) {
+                        view.record.url.as_deref().unwrap_or(url.as_str())
+                    } else {
+                        url.as_str()
+                    };
+                    open_external_url(target);
+                    ui.ctx().copy_text(target.to_string());
+                    view.message = Some(format!("URL copied / opening externally: {target}"));
                 }
             }
             if view.probing {
@@ -4013,6 +4021,17 @@ fn draw_world_map(
     }
 }
 
+fn is_still_image_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let path = lower.split('?').next().unwrap_or(lower.as_str());
+    path.contains("image.cgi")
+        || path.contains("/jpg/")
+        || path.contains("/picture")
+        || path.contains("snapshot")
+        || path.ends_with(".jpg")
+        || path.ends_with(".jpeg")
+}
+
 fn apply_selected_port_presets(session: &mut SessionData) {
     if session.port_presets.is_empty() {
         return;
@@ -4269,6 +4288,14 @@ impl NescaApp {
 #[cfg(test)]
 mod map_view_tests {
     use super::*;
+
+    #[test]
+    fn still_image_urls_are_recognized() {
+        assert!(is_still_image_url("http://93.87.72.254:8082/axis-cgi/jpg/image.cgi"));
+        assert!(is_still_image_url("http://x/snapshot.jpg?x=1"));
+        assert!(!is_still_image_url("http://93.87.72.254:8082/mjpg/video.mjpg"));
+        assert!(!is_still_image_url("http://89.56.225.46:80/videostream.cgi?user=admin&pwd="));
+    }
 
     #[test]
     fn map_zoom_keeps_cursor_anchor_stable() {
