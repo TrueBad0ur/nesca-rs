@@ -21,6 +21,72 @@ const MIN_UI_ZOOM: f32 = 0.6;
 const MAX_UI_ZOOM: f32 = 2.5;
 const UI_ZOOM_STEP: f32 = 0.05;
 
+#[cfg(target_os = "windows")]
+struct WindowDragState {
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    start_cursor: (i32, i32),
+    start_window: (i32, i32),
+}
+
+#[cfg(target_os = "windows")]
+impl WindowDragState {
+    fn start() -> Option<Self> {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetCursorPos, GetForegroundWindow, GetWindowRect,
+        };
+        let title: Vec<u16> = "nesca-rs — port of original NESCA 3 to Rust\0"
+            .encode_utf16()
+            .collect();
+        unsafe {
+            let mut hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if hwnd.is_null() {
+                hwnd = GetForegroundWindow();
+            }
+            if hwnd.is_null() {
+                return None;
+            }
+            let mut rect: RECT = std::mem::zeroed();
+            if GetWindowRect(hwnd, &mut rect) == 0 {
+                return None;
+            }
+            let mut pt: POINT = std::mem::zeroed();
+            if GetCursorPos(&mut pt) == 0 {
+                return None;
+            }
+            Some(Self {
+                hwnd,
+                start_cursor: (pt.x, pt.y),
+                start_window: (rect.left, rect.top),
+            })
+        }
+    }
+
+    fn update(&self) {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+        };
+        unsafe {
+            let mut pt: POINT = std::mem::zeroed();
+            if GetCursorPos(&mut pt) == 0 {
+                return;
+            }
+            let x = self.start_window.0 + (pt.x - self.start_cursor.0);
+            let y = self.start_window.1 + (pt.y - self.start_cursor.1);
+            SetWindowPos(
+                self.hwnd,
+                std::ptr::null_mut(),
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
 pub struct NescaApp {
     pub state: AppState,
     frame_texture: Option<egui::TextureHandle>,
@@ -43,6 +109,8 @@ pub struct NescaApp {
     ui_zoom_fit: f32,
     ui_pan: egui::Vec2,
     monitor_size: Option<(f32, f32)>,
+    #[cfg(target_os = "windows")]
+    window_drag: Option<WindowDragState>,
 }
 
 impl NescaApp {
@@ -70,6 +138,8 @@ impl NescaApp {
             ui_zoom_fit: 1.0,
             ui_pan: egui::Vec2::ZERO,
             monitor_size: detect_display_size(),
+            #[cfg(target_os = "windows")]
+            window_drag: None,
         }
     }
 
@@ -240,10 +310,6 @@ fn configure_fonts(ctx: &egui::Context) {
 
 fn font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
-}
-
-fn mono(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Monospace)
 }
 
 fn category_color(category: Category) -> Color32 {
@@ -466,11 +532,28 @@ impl NescaApp {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
         let header_rect = Rect::from_min_size(origin, Vec2::new(WIN_W, 30.0));
-        let drag = ui.interact(
-            Rect::from_min_size(Pos2::new(origin.x + 34.0, origin.y), Vec2::new(360.0, 28.0)),
-            Id::new("nesca_header_drag"),
-            Sense::drag(),
-        );
+        let drag = ui
+            .interact(
+                Rect::from_min_size(Pos2::new(origin.x + 34.0, origin.y), Vec2::new(360.0, 28.0)),
+                Id::new("nesca_header_drag"),
+                Sense::drag(),
+            )
+            .on_hover_cursor(CursorIcon::Grab);
+        #[cfg(target_os = "windows")]
+        {
+            if drag.drag_started() {
+                self.window_drag = WindowDragState::start();
+            }
+            if drag.dragged() {
+                if let Some(window_drag) = &self.window_drag {
+                    window_drag.update();
+                }
+            }
+            if !drag.dragged() && !drag.drag_started() {
+                self.window_drag = None;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
         if drag.drag_started() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
@@ -566,7 +649,7 @@ impl NescaApp {
             let resp = ui
                 .interact(rect, Id::new(("nesca_secret", i)), Sense::click())
                 .on_hover_text(format!(
-                    "Secret bit {} — original NESCA easter egg (click to toggle)",
+                    "Secret bit {} (original NESCA easter egg) — click to toggle.\nCombinations enable hidden modes:\nbits 1+3: tags in chat; bits 7+8: negative-hit debug;\nbits 2-8: HTML debug; all 8: full debug.",
                     i + 1
                 ));
             let on = self.state.secret_bits[i];
@@ -899,7 +982,7 @@ impl NescaApp {
         let _ = text(painter, origin.x + 163.0, origin.y + 137.0, Align2::LEFT_CENTER, "sec", 7.5, TEXT);
         let _ = text(painter, origin.x + 320.0, origin.y + 114.0, Align2::LEFT_CENTER, "Thread delay:", 7.5, TEXT);
         input_field_ui(ui, origin, 395.0, 112.0, 51.0, 18.0, &mut session.thread_delay, 7.5, false);
-        let _ = text(painter, origin.x + 320.0, origin.y + 132.0, Align2::LEFT_CENTER, "Max bruting threads:", 7.0, TEXT);
+        let _ = text(painter, origin.x + 320.0, origin.y + 132.0, Align2::LEFT_CENTER, "Manual brute:", 7.0, TEXT);
         input_field_ui(ui, origin, 395.0, 130.0, 51.0, 18.0, &mut session.max_brute_threads, 7.5, false);
         let _ = text(painter, origin.x + 30.0, origin.y + 168.0, Align2::LEFT_CENTER, "GEO API", 7.0, MUTED);
         input_field_ui(ui, origin, 70.0, 161.0, 371.0, 14.0, &mut session.geo_api_base, 7.0, false);
@@ -920,6 +1003,17 @@ impl NescaApp {
         let x_label = origin.x + 28.0;
         let x_val = origin.x + 124.0;
         let mut y = origin.y + 238.0;
+        let remaining = stats.total_targets.saturating_sub(stats.processed_targets);
+        let brute_mode = if self
+            .state
+            .ssh_service_window
+            .as_ref()
+            .is_some_and(|v| v.busy)
+        {
+            "manual (running)"
+        } else {
+            "manual only"
+        };
         let rows: Vec<(String, String)> = vec![
             (
                 "Current IP:".to_string(),
@@ -932,14 +1026,12 @@ impl NescaApp {
                     18,
                 ),
             ),
+            ("IPs left:".to_string(), remaining.to_string()),
             (
                 "Threads:".to_string(),
                 format!("{}/{}", stats.running_threads, stats.max_threads),
             ),
-            (
-                "Brute threads:".to_string(),
-                stats.bruting_threads.to_string(),
-            ),
+            ("Brute force:".to_string(), brute_mode.to_string()),
             (
                 "Targets:".to_string(),
                 format!(
@@ -1866,6 +1958,211 @@ impl NescaApp {
         }
     }
 
+    fn draw_ssh_service_window(&mut self, ui: &mut egui::Ui, origin: Pos2) {
+        let painter_owned = ui.painter().clone();
+        let painter = &painter_owned;
+        let rect = rect_at(origin, 30.0, 115.0, 440.0, 470.0);
+        paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.0, Color32::from_rgb(140, 140, 140)),
+            StrokeKind::Inside,
+        );
+        let mut brute = false;
+        let mut close = false;
+        let mut console_record: Option<FoundRecord> = None;
+        {
+            let Some(view) = &mut self.state.ssh_service_window else {
+                return;
+            };
+            let host = crate::ip::bracket_host(&view.record.target);
+            let _ = text(
+                painter,
+                rect.min.x + 14.0,
+                rect.min.y + 18.0,
+                Align2::LEFT_CENTER,
+                format!(
+                    "SSH FINDING :: {}:{}  [{}]",
+                    host, view.record.port, view.record.country_code
+                ),
+                8.5,
+                TEXT,
+            );
+            if button(
+                ui,
+                Rect::from_min_size(
+                    Pos2::new(rect.max.x - 26.0, rect.min.y + 8.0),
+                    Vec2::new(16.0, 16.0),
+                ),
+                "X",
+                TEXT,
+                true,
+                false,
+                7.0,
+            )
+            .clicked()
+            {
+                close = true;
+            }
+            let banner_rect = Rect::from_min_size(
+                Pos2::new(rect.min.x + 14.0, rect.min.y + 38.0),
+                Vec2::new(rect.width() - 28.0, 160.0),
+            );
+            painter.rect_filled(banner_rect, CornerRadius::ZERO, Color32::BLACK);
+            painter.rect_stroke(
+                banner_rect,
+                CornerRadius::ZERO,
+                Stroke::new(0.7, Color32::from_rgb(100, 100, 100)),
+                StrokeKind::Inside,
+            );
+            let bp = clip_painter(ui, banner_rect);
+            let _ = text(
+                &bp,
+                banner_rect.min.x + 8.0,
+                banner_rect.min.y + 14.0,
+                Align2::LEFT_CENTER,
+                "SERVICE BANNER",
+                7.0,
+                MUTED,
+            );
+            let banner = if view.record.detail.trim().is_empty() {
+                view.record.title.as_str()
+            } else {
+                view.record.detail.as_str()
+            };
+            let mut line_y = banner_rect.min.y + 32.0;
+            for line in banner.lines().take(9) {
+                let _ = text(
+                    &bp,
+                    banner_rect.min.x + 8.0,
+                    line_y,
+                    Align2::LEFT_CENTER,
+                    truncated(line, 84),
+                    7.5,
+                    Color32::from_rgb(190, 230, 190),
+                );
+                line_y += 12.0;
+            }
+            if banner.trim().is_empty() {
+                let _ = text(
+                    &bp,
+                    banner_rect.min.x + 8.0,
+                    banner_rect.min.y + 34.0,
+                    Align2::LEFT_CENTER,
+                    "(no banner text recorded)",
+                    7.5,
+                    MUTED,
+                );
+            }
+            let has_creds = view.record.login.is_some() && view.record.password.is_some();
+            let creds_text = view
+                .record
+                .creds()
+                .map(|c| format!("Credentials: {c}"))
+                .unwrap_or_else(|| "Credentials: not found".to_string());
+            let _ = text(
+                painter,
+                rect.min.x + 14.0,
+                rect.min.y + 218.0,
+                Align2::LEFT_CENTER,
+                creds_text,
+                8.0,
+                if has_creds { GREEN } else { ORANGE },
+            );
+            let _ = text(
+                painter,
+                rect.min.x + 14.0,
+                rect.min.y + 242.0,
+                Align2::LEFT_CENTER,
+                truncated(&view.status, 78),
+                7.5,
+                YELLOW,
+            );
+            let progress = if view.busy || view.attempts > 0 {
+                format!("Attempts: {}/{}", view.attempts, view.total)
+            } else {
+                format!("Wordlist entries: {}", view.total)
+            };
+            let _ = text(
+                painter,
+                rect.min.x + 14.0,
+                rect.min.y + 262.0,
+                Align2::LEFT_CENTER,
+                progress,
+                7.2,
+                MUTED,
+            );
+            let _ = text(
+                painter,
+                rect.min.x + 14.0,
+                rect.min.y + 286.0,
+                Align2::LEFT_CENTER,
+                "Scanning is discovery-only; no automatic brute force. Brute runs only on click.",
+                6.7,
+                MUTED,
+            );
+            if button(
+                ui,
+                Rect::from_min_size(
+                    Pos2::new(rect.min.x + 14.0, rect.max.y - 38.0),
+                    Vec2::new(112.0, 24.0),
+                ),
+                "Brute SSH",
+                RED,
+                !view.busy && !has_creds,
+                false,
+                7.5,
+            )
+            .on_hover_text("Try the loaded SSH wordlist against this service only")
+            .clicked()
+            {
+                brute = true;
+            }
+            if button(
+                ui,
+                Rect::from_min_size(
+                    Pos2::new(rect.min.x + 132.0, rect.max.y - 38.0),
+                    Vec2::new(138.0, 24.0),
+                ),
+                "Open SSH console",
+                GREEN,
+                has_creds && !view.busy,
+                false,
+                7.5,
+            )
+            .clicked()
+            {
+                console_record = Some(view.record.clone());
+            }
+            if button(
+                ui,
+                Rect::from_min_size(
+                    Pos2::new(rect.max.x - 88.0, rect.max.y - 38.0),
+                    Vec2::new(74.0, 24.0),
+                ),
+                "Close",
+                TEXT,
+                true,
+                false,
+                7.5,
+            )
+            .clicked()
+            {
+                close = true;
+            }
+        }
+        if brute {
+            self.state.start_manual_ssh_brute();
+        }
+        if let Some(record) = console_record {
+            self.state.open_ssh_console(record);
+        }
+        if close {
+            self.state.close_record_window();
+        }
+    }
+
     fn draw_ssh_window(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
@@ -2400,7 +2697,7 @@ impl NescaApp {
         let mut toggle_pause = false;
         let mut reset_layout = false;
         let mut toggle_labels = false;
-        let canvas_rect = rect_at(origin, 12.0, 106.0, 476.0, 456.0);
+        let canvas_rect = rect_at(origin, 12.0, 108.0, 476.0, 450.0);
         let info_rect = rect_at(origin, 12.0, 568.0, 476.0, 180.0);
 
         {
@@ -2424,31 +2721,31 @@ impl NescaApp {
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
             }
             let (node_count, edge_count) = (graph.nodes.len(), graph.edges.len());
-            if button(ui, rect_at(origin, 358.0, 80.0, 56.0, 16.0), if self.net_paused { "Resume" } else { "Pause" }, YELLOW, true, self.net_paused, 6.8)
+            if button(ui, rect_at(origin, 336.0, 80.0, 56.0, 16.0), if self.net_paused { "Resume" } else { "Pause" }, YELLOW, true, self.net_paused, 6.8)
                 .on_hover_text("Pause force-directed layout animation")
                 .clicked()
             {
                 toggle_pause = true;
             }
-            if button(ui, rect_at(origin, 418.0, 80.0, 38.0, 16.0), "Reset", TEXT, true, false, 6.8)
+            if button(ui, rect_at(origin, 396.0, 80.0, 38.0, 16.0), "Reset", TEXT, true, false, 6.8)
                 .on_hover_text("Re-layout the web")
                 .clicked()
             {
                 reset_layout = true;
             }
-            if button(ui, rect_at(origin, 460.0, 80.0, 26.0, 16.0), if self.net_labels { "A" } else { "a" }, GREEN, true, self.net_labels, 6.8)
+            if button(ui, rect_at(origin, 438.0, 80.0, 24.0, 16.0), if self.net_labels { "A" } else { "a" }, GREEN, true, self.net_labels, 6.8)
                 .on_hover_text("Toggle node labels")
                 .clicked()
             {
                 toggle_labels = true;
             }
-            if button(ui, rect_at(origin, 480.0, 62.0, 14.0, 14.0), "X", TEXT, true, false, 7.0).clicked() {
+            if button(ui, rect_at(origin, 480.0, 80.0, 14.0, 14.0), "X", TEXT, true, false, 7.0).clicked() {
                 close = true;
             }
             let _ = text(
                 painter,
                 origin.x + 16.0,
-                origin.y + 92.0,
+                origin.y + 100.0,
                 Align2::LEFT_CENTER,
                 format!("nodes: {node_count}  edges: {edge_count}  drag=pan  wheel=zoom  click=inspect"),
                 6.8,
@@ -2823,15 +3120,23 @@ impl NescaApp {
         let _ = text(painter, rect.min.x + 12.0, rect.min.y + 18.0, Align2::LEFT_CENTER, "EDIT NEGATIVES FILTER (pwd_lists/negatives.txt)", 8.0, TEXT);
         let text_rect = Rect::from_min_size(Pos2::new(rect.min.x + 12.0, rect.min.y + 34.0), Vec2::new(rect.width() - 24.0, rect.height() - 86.0));
         painter.rect_filled(text_rect, CornerRadius::ZERO, INPUT_BG);
-        ui.put(
-            text_rect.shrink(4.0),
-            egui::TextEdit::multiline(&mut self.state.filter_text)
-                .frame(egui::Frame::NONE)
-                .font(mono(7.5))
-                .text_color(TEXT)
-                .background_color(INPUT_BG)
-                .desired_width(text_rect.width() - 8.0),
-        );
+        painter.rect_stroke(text_rect, CornerRadius::ZERO, Stroke::new(0.7, Color32::from_rgb(90, 90, 90)), StrokeKind::Inside);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect.shrink(4.0)), |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("nesca_filter_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.state.filter_text)
+                            .frame(egui::Frame::NONE)
+                            .font(font(8.0))
+                            .text_color(TEXT)
+                            .background_color(INPUT_BG)
+                            .desired_width(ui.available_width())
+                            .desired_rows(18),
+                    );
+                });
+        });
         let mut save = false;
         let mut cancel = false;
         if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 12.0, rect.max.y - 40.0), Vec2::new(80.0, 22.0)), "Save", GREEN, true, false, 8.0).clicked() {
@@ -3236,6 +3541,7 @@ impl egui_software_backend::App for NescaApp {
                     || self.state.net_window
                     || self.state.camera_window.is_some()
                     || self.state.ssh_window.is_some()
+                    || self.state.ssh_service_window.is_some()
                     || self.state.telnet_window.is_some()
                     || self.state.ftp_window.is_some()
                     || self.state.edit_filter_open
@@ -3324,6 +3630,9 @@ impl egui_software_backend::App for NescaApp {
                 if self.state.ssh_window.is_some() {
                     self.draw_ssh_window(ui, origin);
                 }
+                if self.state.ssh_service_window.is_some() {
+                    self.draw_ssh_service_window(ui, origin);
+                }
                 if self.state.telnet_window.is_some() {
                     self.draw_telnet_window(ui, origin);
                 }
@@ -3347,6 +3656,11 @@ impl egui_software_backend::App for NescaApp {
             || self.state.camera_window.as_ref().is_some_and(|v| v.probing)
             || self.state.player.is_some()
             || self.state.ssh_window.is_some()
+            || self
+                .state
+                .ssh_service_window
+                .as_ref()
+                .is_some_and(|v| v.busy)
             || self.state.telnet_window.is_some()
             || self.state.ftp_window.as_ref().is_some_and(|v| v.busy)
         {

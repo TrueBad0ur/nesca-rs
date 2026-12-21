@@ -4,7 +4,9 @@
 //! thin rendering layer and integration tests can exercise behaviour headlessly.
 
 use crate::analytics::MapService;
+use crate::brute::{self, BruteLimiter, SshBruteOutcome};
 use crate::camera::{self, StreamCandidate};
+use crate::fingerprint::Category;
 use crate::ftp::{self, FtpClient, FtpEntry};
 use crate::config::SessionData;
 use crate::ip::DnsMask;
@@ -20,7 +22,9 @@ use crate::tracker;
 use crate::wordlists::Wordlists;
 use chrono::Local;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +73,21 @@ pub struct SshConsole {
     pub command: String,
     pub busy: bool,
     pub history: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SshServiceView {
+    pub record: FoundRecord,
+    pub status: String,
+    pub busy: bool,
+    pub attempts: usize,
+    pub total: usize,
+}
+
+#[derive(Debug)]
+enum ManualSshBruteEvent {
+    Attempt { attempts: usize },
+    Done(SshBruteOutcome),
 }
 
 pub struct TelnetView {
@@ -145,6 +164,9 @@ pub struct AppState {
     camera_probe_rx: Option<Receiver<CameraProbeEvent>>,
     pub ssh_window: Option<SshConsole>,
     ssh_rx: Option<Receiver<Result<SshExecOutput, String>>>,
+    pub ssh_service_window: Option<SshServiceView>,
+    manual_ssh_brute_rx: Option<Receiver<ManualSshBruteEvent>>,
+    manual_ssh_cancel: Option<Arc<AtomicBool>>,
     pub telnet_window: Option<TelnetView>,
     pub ftp_window: Option<FtpView>,
     ftp_rx: Option<Receiver<FtpEvent>>,
@@ -221,6 +243,9 @@ impl AppState {
             camera_probe_rx: None,
             ssh_window: None,
             ssh_rx: None,
+            ssh_service_window: None,
+            manual_ssh_brute_rx: None,
+            manual_ssh_cancel: None,
             telnet_window: None,
             ftp_window: None,
             ftp_rx: None,
@@ -375,7 +400,7 @@ impl AppState {
         let threads = self.int_setting("THREADS", &threads_raw, 1, 1024, 200) as usize;
         let timeout = self.int_setting("TIMEOUT", &timeout_raw, 1, 3600, 3);
         let raw_max_brute = self.session.max_brute_threads.clone();
-        let max_brute = self.int_setting(
+        let _manual_brute_limit = self.int_setting(
             "Max bruting threads",
             &raw_max_brute,
             0,
@@ -423,7 +448,9 @@ impl AppState {
             ports,
             threads,
             timeout: Duration::from_secs(timeout),
-            max_brute_threads: max_brute,
+            // UI scans are discovery-only. Credential brute force is started
+            // explicitly from a finding panel (see start_manual_ssh_brute).
+            max_brute_threads: 0,
             thread_delay_ms: delay,
             ping: self.session.ping,
             shuffle: self.session.shuffle,
@@ -473,6 +500,10 @@ impl AppState {
                 self.handle = Some(handle);
                 self.status = ScanStatus::Running;
                 self.last_sample = Instant::now();
+                self.log(
+                    LogLevel::Notify,
+                    "Discovery mode: automatic brute force is off. Click a finding to run manual brute.",
+                );
                 Ok(())
             }
             Err(e) => {
@@ -520,7 +551,6 @@ impl AppState {
             }
         }
         let mut done_summary = None;
-        let mut auto_ssh: Option<FoundRecord> = None;
         for event in events {
             match event {
                 EngineEvent::Log(line) => {
@@ -541,11 +571,6 @@ impl AppState {
                     }
                 }
                 EngineEvent::Found(record) => {
-                    if record.category == crate::fingerprint::Category::Ssh
-                        && self.ssh_window.is_none()
-                    {
-                        auto_ssh = Some(record.clone());
-                    }
                     self.found.push(record);
                 }
                 EngineEvent::Exchange(exchange) => {
@@ -587,9 +612,6 @@ impl AppState {
                 }
             }
         }
-        if let Some(record) = auto_ssh {
-            self.open_ssh_console(record);
-        }
         if let Some(summary) = done_summary {
             self.stats = summary.stats;
             self.handle = None;
@@ -611,6 +633,8 @@ impl AppState {
         if self.player.is_some()
             || self.camera_window.is_some()
             || self.ssh_window.is_some()
+            || self.ssh_service_window.is_some()
+            || self.manual_ssh_brute_rx.is_some()
             || self.telnet_window.is_some()
             || self.ftp_window.is_some()
         {
@@ -620,6 +644,47 @@ impl AppState {
 
     /// Services GUI background helpers (camera probes, player frames, SSH/Telnet output).
     pub fn poll_background(&mut self) {
+        // Manual SSH brute events.
+        let mut manual_events = Vec::new();
+        let mut manual_disconnected = false;
+        if let Some(rx) = &self.manual_ssh_brute_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(ev) => manual_events.push(ev),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        manual_disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if manual_disconnected && manual_events.is_empty() {
+            self.manual_ssh_brute_rx = None;
+            self.manual_ssh_cancel = None;
+            if let Some(view) = &mut self.ssh_service_window {
+                view.busy = false;
+                view.status = "Brute worker ended without a result.".to_string();
+            }
+        }
+        for event in manual_events {
+            match event {
+                ManualSshBruteEvent::Attempt { attempts } => {
+                    if let Some(view) = &mut self.ssh_service_window {
+                        view.attempts = attempts;
+                        view.status = format!(
+                            "Trying SSH credentials... {}/{}",
+                            attempts, view.total
+                        );
+                    }
+                }
+                ManualSshBruteEvent::Done(outcome) => {
+                    self.manual_ssh_brute_rx = None;
+                    self.manual_ssh_cancel = None;
+                    self.complete_manual_ssh_brute(outcome);
+                }
+            }
+        }
         // Camera candidate probes.
         let mut camera_done = false;
         if let Some(rx) = &self.camera_probe_rx {
@@ -843,12 +908,202 @@ impl AppState {
 
     /// Opens the appropriate action window for a clickable finding.
     pub fn open_record(&mut self, record: &FoundRecord) {
+        self.dismiss_ssh_service();
         match record.category {
-            crate::fingerprint::Category::Camera => self.open_camera_record(record.clone()),
-            crate::fingerprint::Category::Ssh => self.open_ssh_console(record.clone()),
-            crate::fingerprint::Category::Telnet => self.open_telnet_console(record.clone()),
-            crate::fingerprint::Category::Ftp => self.open_ftp_console(record.clone()),
+            Category::Camera => self.open_camera_record(record.clone()),
+            Category::Ssh => self.open_ssh_service_record(record.clone()),
+            Category::Telnet => self.open_telnet_console(record.clone()),
+            Category::Ftp => self.open_ftp_console(record.clone()),
             _ => {}
+        }
+    }
+
+    fn dismiss_ssh_service(&mut self) {
+        self.ssh_service_window = None;
+        if let Some(cancel) = self.manual_ssh_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.manual_ssh_brute_rx = None;
+    }
+
+    /// Opens the SSH finding panel (banner, credentials, manual Brute button).
+    /// Does not start a brute force or open a console automatically.
+    pub fn open_ssh_service_record(&mut self, record: FoundRecord) {
+        self.stop_player();
+        self.camera_window = None;
+        self.camera_probe_rx = None;
+        self.ssh_window = None;
+        self.ssh_rx = None;
+        self.telnet_window = None;
+        self.ftp_window = None;
+        self.ftp_rx = None;
+        let current = self
+            .found
+            .iter()
+            .find(|r| {
+                r.category == Category::Ssh
+                    && r.target == record.target
+                    && r.port == record.port
+            })
+            .cloned()
+            .unwrap_or(record);
+        let total = self.wordlists.ssh_credentials().len();
+        let has_creds = current.login.is_some() && current.password.is_some();
+        let status = if has_creds {
+            "Credentials available. Click Open SSH console.".to_string()
+        } else {
+            "Discovery only. Click Brute SSH to try the credential list.".to_string()
+        };
+        self.ssh_service_window = Some(SshServiceView {
+            record: current,
+            status,
+            busy: false,
+            attempts: 0,
+            total,
+        });
+    }
+
+    /// Starts a manual SSH brute force for the finding shown in the panel.
+    pub fn start_manual_ssh_brute(&mut self) {
+        let Some(view) = &self.ssh_service_window else {
+            return;
+        };
+        if view.busy {
+            return;
+        }
+        let creds = self.wordlists.ssh_credentials();
+        if creds.is_empty() {
+            if let Some(view) = &mut self.ssh_service_window {
+                view.status = "No SSH credentials in the loaded wordlist.".to_string();
+            }
+            return;
+        }
+        let host = view.record.target.clone();
+        let port = view.record.port;
+        let total = creds.len();
+        let limit = self
+            .session
+            .max_brute_threads
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|v| (1..=64).contains(v))
+            .unwrap_or(8);
+        let timeout_secs = self
+            .session
+            .timeout_ip
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(3)
+            .clamp(1, 10);
+        if let Some(view) = &mut self.ssh_service_window {
+            view.busy = true;
+            view.attempts = 0;
+            view.total = total;
+            view.status = format!("Trying SSH credentials... 0/{total}");
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(old) = self
+            .manual_ssh_cancel
+            .replace(Arc::clone(&cancel))
+        {
+            old.store(true, Ordering::Relaxed);
+        }
+        let limiter = BruteLimiter::new(limit);
+        let (tx, rx) = mpsc::channel();
+        self.manual_ssh_brute_rx = Some(rx);
+        std::thread::spawn(move || {
+            let attempt_tx = tx.clone();
+            let mut attempts = 0usize;
+            let outcome = brute::brute_ssh(
+                &host,
+                port,
+                &creds,
+                Duration::from_secs(timeout_secs),
+                &limiter,
+                &cancel,
+                |_attempt| {
+                    attempts += 1;
+                    let _ = attempt_tx.send(ManualSshBruteEvent::Attempt { attempts });
+                },
+            );
+            let _ = tx.send(ManualSshBruteEvent::Done(outcome));
+        });
+    }
+
+    fn complete_manual_ssh_brute(&mut self, outcome: SshBruteOutcome) {
+        let mut success: Option<(String, String, FoundRecord)> = None;
+        let mut message: Option<(LogLevel, String)> = None;
+        if let Some(view) = &mut self.ssh_service_window {
+            view.busy = false;
+            match outcome {
+                SshBruteOutcome::Success { user, pass } => {
+                    view.record.login = Some(user.clone());
+                    view.record.password = Some(pass.clone());
+                    view.record.summary = "SSH login".to_string();
+                    view.status =
+                        format!("Found credentials: {user}:{pass}. Click Open SSH console.");
+                    success = Some((user, pass, view.record.clone()));
+                }
+                SshBruteOutcome::FailHit => {
+                    view.status =
+                        "Brute stopped: honeypot canary succeeded (FAILHIT).".to_string();
+                    message = Some((
+                        LogLevel::Notify,
+                        format!(
+                            "[SSH] Brute FAILHIT on {}:{}",
+                            view.record.target, view.record.port
+                        ),
+                    ));
+                }
+                SshBruteOutcome::Failed => {
+                    view.status = "Brute finished: no SSH credentials found.".to_string();
+                    message = Some((
+                        LogLevel::Notify,
+                        format!(
+                            "[SSH] Brute finished: no credentials for {}:{}",
+                            view.record.target, view.record.port
+                        ),
+                    ));
+                }
+            }
+        }
+        if let Some((user, pass, record)) = success {
+            let target = record.target.clone();
+            let port = record.port;
+            for r in &mut self.found {
+                if r.category == Category::Ssh && r.target == target && r.port == port {
+                    r.login = Some(user.clone());
+                    r.password = Some(pass.clone());
+                    r.summary = "SSH login".to_string();
+                }
+            }
+            for line in &mut self.logs {
+                if let Some(r) = &mut line.record {
+                    if r.category == Category::Ssh && r.target == target && r.port == port {
+                        r.login = Some(user.clone());
+                        r.password = Some(pass.clone());
+                        r.summary = "SSH login".to_string();
+                    }
+                }
+            }
+            self.brute_rows.push(BruteRow {
+                time: Local::now().format("%H:%M:%S").to_string(),
+                target: target.clone(),
+                port,
+                credentials: format!("{user}:{pass}"),
+                result: "OK".to_string(),
+            });
+            if self.brute_rows.len() > MAX_BRUTE_ROWS {
+                let excess = self.brute_rows.len() - MAX_BRUTE_ROWS;
+                self.brute_rows.drain(0..excess);
+            }
+            self.log(
+                LogLevel::Ok,
+                format!("[SSH] Brute found {user}:{pass}@{target}:{port}"),
+            );
+        } else if let Some((level, text)) = message {
+            self.log(level, text);
         }
     }
 
@@ -961,6 +1216,7 @@ impl AppState {
     }
 
     pub fn open_ssh_console(&mut self, record: FoundRecord) {
+        self.dismiss_ssh_service();
         self.stop_player();
         self.camera_window = None;
         self.camera_probe_rx = None;
@@ -1296,6 +1552,7 @@ impl AppState {
         self.camera_probe_rx = None;
         self.ssh_window = None;
         self.ssh_rx = None;
+        self.dismiss_ssh_service();
         self.telnet_window = None;
         self.ftp_window = None;
         self.ftp_rx = None;
@@ -1368,9 +1625,9 @@ impl AppState {
         ];
         for (was, now, label) in transitions {
             if !was && now {
-                self.log(LogLevel::Debug, format!("[{label} ON]"));
+                self.log(LogLevel::Notify, format!("[{label} ON]"));
             } else if was && !now {
-                self.log(LogLevel::Debug, format!("[{label} OFF]"));
+                self.log(LogLevel::Notify, format!("[{label} OFF]"));
             }
         }
         self.debug_mode = new_debug;
@@ -1634,6 +1891,7 @@ mod tests {
         app.logs.clear();
         let cfg = app.build_scan_config().unwrap();
         assert_eq!(cfg.threads, 200); // falls back with an error log
+        assert_eq!(cfg.max_brute_threads, 0); // discovery-only scans
         assert!(app.logs.iter().any(|l| l.level == LogLevel::Error));
 
         app.session.max_brute_threads = "0".to_string();
@@ -1674,6 +1932,48 @@ mod tests {
         app.session.personal_key = "abcdefghijklmnopqrstuvwxyz012345".to_string();
         app.check_key();
         assert!(app.logs.iter().any(|l| l.text.contains("format is valid")));
+    }
+
+    #[test]
+    fn manual_ssh_brute_success_updates_finding_without_console_popup() {
+        let (_dir, mut app) = temp_app();
+        let rec = FoundRecord {
+            timestamp: "00:00:00".into(),
+            target: "127.0.0.1".into(),
+            ip: "127.0.0.1".into(),
+            port: 22,
+            category: Category::Ssh,
+            title: "SSH-2.0-OpenSSH_Mock".into(),
+            summary: "SSH service".into(),
+            detail: "SSH-2.0-OpenSSH_Mock".into(),
+            login: None,
+            password: None,
+            url: None,
+            size: 120,
+            encoding: "UTF-8".into(),
+            mode: "IP".into(),
+            country_code: "LOC".into(),
+            country_name: "Local network".into(),
+            city: None,
+        };
+        app.found.push(rec.clone());
+        app.open_record(&rec);
+        assert!(app.ssh_service_window.is_some());
+        assert!(app.ssh_window.is_none());
+        app.complete_manual_ssh_brute(SshBruteOutcome::Success {
+            user: "admin".into(),
+            pass: "secret".into(),
+        });
+        assert!(app.ssh_window.is_none());
+        let panel = app.ssh_service_window.as_ref().unwrap();
+        assert_eq!(panel.record.creds().as_deref(), Some("admin:secret"));
+        assert!(panel.status.contains("Found credentials"));
+        let found = app
+            .found
+            .iter()
+            .find(|r| r.category == Category::Ssh && r.target == "127.0.0.1")
+            .unwrap();
+        assert_eq!(found.creds().as_deref(), Some("admin:secret"));
     }
 
     #[test]

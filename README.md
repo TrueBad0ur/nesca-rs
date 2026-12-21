@@ -12,9 +12,15 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
 
 - **Same one-window cyberpunk UI**: 500×800 frameless window, IP Scan / DNS Scan /
   Import / NS-Track tabs, gradient LEDs, neon logo, graph modes, log console and
-  bottom status bar. Rendered entirely on the CPU (`egui_software_backend` +
+  bottom status bar. Drag the header to move the window (native Win32 drag on
+  Windows). Rendered entirely on the CPU (`egui_software_backend` +
   `softbuffer`): no OpenGL, Mesa or GPU driver is required, so it works on
-  servers, VMs and remote X11/Wayland sessions.
+  servers, VMs and remote X11/Wayland sessions. The `:Edit filter` dialog uses a
+  scrollable regular-weight pixel-font editor for long negative lists.
+- **Secret LED row**: the eight tiny gradient LEDs in the header are the original
+  NESCA easter egg. Click them to toggle bits (hover shows the combinations):
+  bits 1+3 enable tags-in-chat logging, bits 7+8 negative-hit debug logging,
+  bits 2-8 HTML debug logging, and all 8 enable full debug output.
 - **IPv4 and IPv6 parity** for targets, CIDR, ranges, import files, DNS masks,
   result links (`[2001:db8::1]:port`) and HTTP `Host` headers.
 - **Target input**:
@@ -29,10 +35,12 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   the `TLS:ON/OFF` toggle on the IP scan tab enables verified TLS against system CA roots.
 - **SSH service discovery**: the default port set includes `22`, `23` and `443`;
   hosts exposing SSH are recorded with their banner even when no matching
-  credentials are found (banner-only entries open a read-only service view).
-- **Brute force**: HTTP Basic auth, web login forms, FTP, SSH (russh), Telnet.
-  `Max bruting threads` limiter is shared globally across scanner workers.
-  The first SSH list entry stays a honeypot `FAILHIT` canary like the original.
+  credentials are found. Clicking an SSH finding opens its action panel.
+- **Discovery-only scans and manual brute**: IP/DNS/Import scans probe services
+  and record banners without trying credentials. Click an SSH finding to open
+  its action panel, press `Brute SSH` to try the loaded wordlist explicitly, and
+  use `Open SSH console` after credentials are found. `Manual brute` limits
+  concurrency; the first SSH list entry stays a honeypot `FAILHIT` canary.
 - **Country geolocation**: offline MaxMind `GeoLite2-Country.mmdb` (place it in
   the data dir or set `NESCA_GEOIP_DB`) with optional HTTPS API fallback
   (default `https://ipwho.is/{ip}`, also accepts ip-api.com compatible URLs),

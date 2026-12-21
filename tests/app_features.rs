@@ -64,10 +64,14 @@ fn camera_window_probes_and_stops_player() {
 }
 
 #[test]
-fn ssh_record_opens_console_and_runs_id() {
+fn ssh_record_opens_action_panel_then_console() {
     let (_dir, mut app) = temp_app();
     let rec = record(Category::Ssh, "127.0.0.1", 1);
     app.open_record(&rec);
+    assert!(app.ssh_window.is_none(), "clicking a finding must not auto-open SSH console");
+    let panel = app.ssh_service_window.as_ref().expect("ssh finding panel");
+    assert_eq!(panel.record.login.as_deref(), Some("admin"));
+    app.open_ssh_console(rec);
     let view = app.ssh_window.as_ref().expect("ssh console");
     assert_eq!(view.command, "id");
     assert!(view.busy);
@@ -84,6 +88,49 @@ fn ssh_record_opens_console_and_runs_id() {
     assert!(out.contains("$ id"), "output: {out}");
     assert!(out.to_ascii_lowercase().contains("ssh"), "output: {out}");
     app.close_record_window();
+    assert!(app.ssh_window.is_none());
+}
+
+#[test]
+fn ssh_banner_finding_opens_panel_and_brute_stays_manual() {
+    let (_dir, mut app) = temp_app();
+    let mut rec = record(Category::Ssh, "127.0.0.1", 22);
+    rec.login = None;
+    rec.password = None;
+    rec.summary = "SSH service".into();
+    rec.detail = "SSH-2.0-OpenSSH_9.6p1 Mock".into();
+    rec.title = rec.detail.clone();
+    app.open_record(&rec);
+    assert!(app.ssh_window.is_none());
+    assert!(app.ssh_service_window.is_some());
+    app.wordlists = nesca_rs::wordlists::Wordlists::from_lists(
+        Vec::new(), Vec::new(), Vec::new(), Vec::new(),
+        Vec::new(), Vec::new(), Vec::new(), Vec::new(),
+    );
+    app.start_manual_ssh_brute();
+    let view = app.ssh_service_window.as_ref().unwrap();
+    assert!(!view.busy);
+    assert!(view.status.contains("No SSH credentials"));
+    // A non-empty list runs the manual brute worker in the background; a
+    // closed local port finishes with no credentials and never opens a console.
+    app.wordlists = nesca_rs::wordlists::Wordlists::from_lists(
+        Vec::new(), Vec::new(), Vec::new(), Vec::new(),
+        Vec::new(), Vec::new(), vec!["admin:secret".into()], Vec::new(),
+    );
+    app.start_manual_ssh_brute();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app
+        .ssh_service_window
+        .as_ref()
+        .is_some_and(|v| v.busy)
+        && Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(20));
+        app.poll_background();
+    }
+    let view = app.ssh_service_window.as_ref().unwrap();
+    assert!(!view.busy);
+    assert!(view.status.contains("Brute finished"), "status: {}", view.status);
     assert!(app.ssh_window.is_none());
 }
 
