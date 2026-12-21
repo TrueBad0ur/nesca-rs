@@ -306,7 +306,7 @@ fn negative_response_is_filtered_and_not_saved() {
         http_response(
             "200 OK",
             "",
-            "<html><head><title>Honeypot</title></head><body>ForbiddenBanner here</body></html>",
+            "<html><head><title>Honeypot ForbiddenBanner</title></head><body>login page</body></html>",
         )
     });
     let cfg = base_config(&dir, ScanMode::Ip, "127.0.0.1", vec![negative.port]);
@@ -328,6 +328,54 @@ fn negative_response_is_filtered_and_not_saved() {
     assert_eq!(out.summary.stats.alive, 1);
     let results_dir = out.summary.results_dir.clone().unwrap();
     assert!(!results_dir.join("other.html").exists());
+    let done = out.logs.iter().find(|l| l.text.starts_with("Done.")).unwrap();
+    assert!(done.text.contains("Saved 0 of 1 nodes."), "log: {}", done.text);
+    assert!(!done.text.contains('<'), "raw markup in Done log: {}", done.text);
+}
+
+#[test]
+fn generic_body_words_in_negative_list_do_not_hide_titled_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let page = MockHttp::start(|_| {
+        http_response(
+            "200 OK",
+            "",
+            "<html><head><title>Firing Range</title></head><body>support product privacy blog commercial</body></html>",
+        )
+    });
+    let cfg = base_config(&dir, ScanMode::Ip, "127.0.0.1", vec![page.port]);
+    let out = run_scan(cfg, Wordlists::embedded());
+    assert_eq!(out.summary.stats.filtered, 0, "logs: {:?}", out.logs.iter().map(|l| &l.text).collect::<Vec<_>>());
+    assert_eq!(out.summary.stats.saved, 1);
+    assert_eq!(out.records.len(), 1);
+    assert_eq!(out.records[0].title, "Firing Range");
+}
+
+#[test]
+fn import_entries_can_be_hostnames_with_jobs_and_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let list_path = dir.path().join("hosts.txt");
+    std::fs::write(
+        &list_path,
+        "# public test hosts\nscanme.nmap.org\n10.0.0.1-10.0.0.2\n194.108.117.16\n",
+    )
+    .unwrap();
+    let cfg = base_config(&dir, ScanMode::Import, list_path.to_str().unwrap(), vec![80]);
+    let info = inspect_targets(&cfg).unwrap();
+    assert_eq!(info.total, 4);
+    assert_eq!(info.label, "hosts.txt");
+    assert_eq!(info.jobs.len(), 3);
+    let host_jobs: Vec<&str> = info
+        .jobs
+        .iter()
+        .filter(|job| job.start_ip.contains(char::is_alphabetic))
+        .map(|job| job.start_ip.as_str())
+        .collect();
+    assert_eq!(host_jobs, vec!["scanme.nmap.org"]);
+    let range_job = info.jobs.iter().find(|job| job.start_ip == "10.0.0.1").unwrap();
+    assert_eq!(range_job.count, 2);
+    let single_job = info.jobs.iter().find(|job| job.start_ip == "194.108.117.16").unwrap();
+    assert_eq!(single_job.count, 1);
 }
 
 #[test]

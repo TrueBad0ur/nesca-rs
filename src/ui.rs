@@ -946,7 +946,7 @@ impl NescaApp {
                     origin.x + 110.0,
                     origin.y + 64.0,
                     Align2::LEFT_CENTER,
-                    "Please, read about the import file in do_not_read.txt.",
+                    "List: one IP, range, CIDR or hostname per line.",
                     7.0,
                     YELLOW,
                 );

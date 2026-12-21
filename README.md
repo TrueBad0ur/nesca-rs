@@ -31,7 +31,8 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   - IP Scan: `1.2.3.4`, `1.2.3.4-1.2.3.200`, `192.168.0.0/24`, `2001:db8::1`,
     `2001:db8::1-2001:db8::ff`, `2001:db8::/64`
   - DNS Scan: original masks `[09][az][0-]`, shorthands `\d`, `\w`, `\l` and TLD
-  - Import: `#`/`//` comments, one IP/range/CIDR per line
+  - Import: `#`/`//` comments, one IP/range/CIDR or DNS hostname per line
+    (hostnames use the proper HTTP `Host`/TLS SNI when probing virtual-hosted sites)
 - **Scanner core**: concurrent TCP/HTTP/HTTPS(TLS)/RTSP/FTP/SSH/Telnet probing,
   redirects, proxy support (HTTP + CONNECT), negative-response filtering,
   wordlists embedded from the original (overridable from `<data>/pwd_lists/`).
@@ -46,10 +47,11 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   use `Open SSH console` after credentials are found. `Manual brute` limits
   concurrency; the first SSH list entry stays a honeypot `FAILHIT` canary.
 - **Country geolocation**: offline MaxMind `GeoLite2-Country.mmdb` (place it in
-  the data dir or set `NESCA_GEOIP_DB`) with optional HTTPS API fallback
-  (default `https://ipwho.is/{ip}`, also accepts ip-api.com compatible URLs),
-  DNS/private detection and per-IP caching. Bulk HTTP lookups are opt-out in the
-  NS/Track tab; responses are size-capped.
+  the data dir or set `NESCA_GEOIP_DB`) with HTTP API fallbacks (default
+  `https://api.country.is/{ip}`, then `ip.guide`, `ip-api.com` and
+  `api.iplocation.net`; custom URLs are also accepted), native OS root
+  certificates on Windows/Linux, DNS/private detection and per-IP caching.
+  Bulk HTTP lookups are opt-out in the NS/Track tab; responses are size-capped.
 - **Service × country map**: `:Map` window with a clickable Natural Earth world
   map (embedded public-domain GeoJSON), service selector (All / Cameras /
   Basic Auth / Other / FTP / SSH / Telnet), countries sorted by frequency and a
@@ -106,6 +108,25 @@ cargo build --release --locked
 ./target/release/nesca-rs
 ```
 
+### Live public tests
+
+Ignored-by-default tests scan public test services over the real network, check
+country geolocation, Host/SNI handling and output formatting:
+
+```bash
+cargo test --test public_live -- --ignored --nocapture
+```
+
+They cover the hostname list (`scanme.nmap.org`, `badssl.com`,
+`testphp.vulnweb.com`, `public-firing-range.appspot.com`, `test.rebex.net`,
+`demo.owasp-juice.shop`, `portquiz.net`), the raw IP list and DNS scans of
+`test.rebex.net`, `public-firing-range.appspot.com` and
+`demo.owasp-juice.shop`. Use low concurrency, documented ports only and only
+these explicitly intended test services; `scanme.nmap.org` asks for only a few
+scans per day. Import files accept hostnames so virtual-hosted HTTPS/HTTP test
+services receive the correct `Host` and SNI; scanning their raw IPs returns
+edge/421/404 responses instead.
+
 Dependencies: Rust 1.85+ (edition 2024), no system libraries for the build.
 Runtime: X11 or Wayland client libraries on Linux (the UI is CPU-rendered, no
 GPU/OpenGL required). Embedded camera playback additionally needs `ffmpeg` in `PATH`.
@@ -153,7 +174,7 @@ Environment variables:
 | `NESCA_DATA_DIR` | wordlists, `restore.json` (0600), `ssh_known_hosts`, GeoIP DB (default cwd) |
 | `NESCA_OUTPUT_DIR` | results directory (default data dir) |
 | `NESCA_GEOIP_DB` | path to `GeoLite2-Country.mmdb` |
-| `NESCA_GEO_API_URL` | geo API base URL (default `https://ipwho.is/{ip}`) |
+| `NESCA_GEO_API_URL` | geo API base URL (default `https://api.country.is/{ip}`, built-in fallbacks) |
 | `NESCA_GEO_LOOKUP` | `0`/`false` disables HTTP geolocation fallback |
 | `NESCA_TLS_VERIFY` | scanner TLS verify toggle is stored in `restore.json` / UI (`TLS:ON`) |
 

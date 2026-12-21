@@ -188,6 +188,9 @@ impl AppState {
 
     pub fn with_dirs(data_dir: PathBuf, output_dir: PathBuf) -> Result<Self, String> {
         let mut session = SessionData::load(&data_dir).unwrap_or_default();
+        if session.geo_api_base.trim() == "https://ipwho.is/{ip}" {
+            session.geo_api_base = crate::geo::DEFAULT_GEO_API_BASE.to_string();
+        }
         if let Ok(api) = std::env::var("NESCA_GEO_API_URL") {
             session.geo_api_base = api;
         }

@@ -35,6 +35,33 @@ fn parse_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+fn contains_word_bounded(haystack: &str, needle: &str) -> bool {
+    let starts_alnum = needle
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphanumeric());
+    let ends_alnum = needle
+        .chars()
+        .last()
+        .is_some_and(|c| c.is_alphanumeric());
+    for (idx, _) in haystack.match_indices(needle) {
+        let before_ok = !starts_alnum
+            || haystack[..idx]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = !ends_alnum
+            || haystack[idx + needle.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric());
+        if before_ok && after_ok {
+            return true;
+        }
+    }
+    false
+}
+
 impl Wordlists {
     pub fn embedded() -> Self {
         Self::from_parts(
@@ -136,6 +163,24 @@ impl Wordlists {
             .map(|(orig, _)| orig.as_str())
     }
 
+    /// Stricter negative matching for titles: ignores generic entries shorter
+    /// than five characters and requires alphanumeric needles to start/end on
+    /// word boundaries (so "sport" does not match "support" and "shop" does
+    /// not hide "OWASP Juice Shop").
+    pub fn negative_match_strict<'a>(&'a self, text: &str) -> Option<&'a str> {
+        if self.negatives.is_empty() || text.is_empty() {
+            return None;
+        }
+        let haystack = text.to_lowercase();
+        self.negatives
+            .iter()
+            .zip(self.negatives_lower.iter())
+            .find(|(_, lower)| {
+                lower.chars().count() >= 5 && contains_word_bounded(&haystack, lower)
+            })
+            .map(|(orig, _)| orig.as_str())
+    }
+
     pub fn ssh_credentials(&self) -> Vec<(String, String)> {
         self.ssh
             .iter()
@@ -175,6 +220,17 @@ mod tests {
             w.negative_match("blah DrayTek blah"),
             Some("DrayTek")
         );
+    }
+
+    #[test]
+    fn strict_negative_filter_avoids_generic_words() {
+        let w = Wordlists::embedded();
+        assert!(w.negative_match_strict("OWASP Juice Shop").is_none());
+        assert!(w.negative_match_strict("Firing Range").is_none());
+        assert!(w.negative_match_strict("Test.Rebex.Net - services for testing network communication").is_none());
+        assert!(w.negative_match_strict("support product privacy").is_none());
+        assert_eq!(w.negative_match_strict("Router DrayTek login"), Some("DrayTek"));
+        assert!(w.negative_match_strict("HTTP 404 Not Found").is_some());
     }
 
     #[test]

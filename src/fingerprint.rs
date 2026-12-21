@@ -245,7 +245,7 @@ const CAMERA_SIGNATURES: &[(&str, &[&str])] = &[
     ("Axis", &["axis communications", "axis-cgi"]),
     ("Sony", &["sony network camera", "snc-"]),
     ("Panasonic", &["panasonic", "wv-"]),
-    ("Canon", &["canon", "network camera"]),
+    ("Canon", &["canon network camera", "canon webview", "canon-"]),
     ("Mobotix", &["mobotix"]),
     ("Vivotek", &["vivotek", "fd81", "fd83"]),
     ("Foscam", &["foscam"]),
@@ -384,6 +384,11 @@ mod tests {
         assert_eq!(detect_camera("<html>HIKVISION login</html>"), Some("Hikvision"));
         assert_eq!(detect_camera("<title>RT-AC68U</title> ASUS"), Some("ASUS"));
         assert_eq!(detect_camera("<html>generic printer</html>"), None);
+        assert_eq!(
+            detect_camera("<html><head><link rel=\"canonical\" href=\"/\"></head></html>"),
+            None
+        );
+        assert_eq!(detect_camera("<title>Canon Network Camera</title>"), Some("Canon"));
     }
 
     #[test]

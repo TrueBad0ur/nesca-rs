@@ -72,7 +72,7 @@ impl Default for SessionData {
             tracker_port: "80".to_string(),
             personal_key: String::new(),
             geo_lookup: true,
-            geo_api_base: "https://ipwho.is/{ip}".to_string(),
+            geo_api_base: crate::geo::DEFAULT_GEO_API_BASE.to_string(),
             tls_verify: false,
         }
     }

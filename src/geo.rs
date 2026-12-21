@@ -1,16 +1,16 @@
-//! IP geolocation with offline MaxMind database support and an optional
-//! ip-api.com compatible HTTP fallback.
+//! IP geolocation with offline MaxMind database support and HTTP API fallbacks.
 //!
 //! Resolution order:
 //! 1. loopback / private / link-local -> "Local network"
 //! 2. `<data_dir>/GeoLite2-Country.mmdb` (or `NESCA_GEOIP_DB` env) when present
-//! 3. HTTPS/HTTP API configured via `geo_api_base` (default `https://ipwho.is/{ip}`)
+//! 3. HTTP(S) API configured via `geo_api_base`, or the built-in fallback chain
+//!    (`api.country.is`, `ip.guide`, `ip-api.com`, `api.iplocation.net`)
 //! 4. "Unknown"
 //!
 //! Results are cached per IP so repeated findings do not trigger new lookups.
 
 use crate::net::{self, NetConfig};
-use serde::Deserialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
@@ -89,9 +89,22 @@ fn default_db_path() -> Option<PathBuf> {
     None
 }
 
+pub const DEFAULT_GEO_API_BASE: &str = "https://api.country.is/{ip}";
+const LEGACY_GEO_API_BASE: &str = "https://ipwho.is/{ip}";
+const FALLBACK_GEO_APIS: &[&str] = &[
+    DEFAULT_GEO_API_BASE,
+    "https://ip.guide/{ip}",
+    "http://ip-api.com/json/{ip}?fields=status,country,countryCode,city",
+    "https://api.iplocation.net/?ip={ip}",
+];
+
+fn builtin_geo_bases() -> Vec<String> {
+    FALLBACK_GEO_APIS.iter().map(|s| s.to_string()).collect()
+}
+
 pub struct GeoResolver {
     db: Option<maxminddb::Reader<Vec<u8>>>,
-    api_base: Option<String>,
+    api_bases: Vec<String>,
     timeout: Duration,
     cache: Mutex<HashMap<IpAddr, GeoInfo>>,
 }
@@ -119,16 +132,25 @@ impl GeoResolver {
                 }
             }
         }
-        let api_base = if enabled {
-            api_base
+        let api_bases = if enabled {
+            match api_base
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
+            {
+                None => builtin_geo_bases(),
+                Some(base)
+                    if base == DEFAULT_GEO_API_BASE || base == LEGACY_GEO_API_BASE =>
+                {
+                    builtin_geo_bases()
+                }
+                Some(custom) => vec![custom],
+            }
         } else {
-            None
+            Vec::new()
         };
         Self {
             db,
-            api_base,
+            api_bases,
             timeout,
             cache: Mutex::new(HashMap::new()),
         }
@@ -179,11 +201,19 @@ impl GeoResolver {
     }
 
     fn lookup_http(&self, ip: IpAddr, net_cfg: &NetConfig) -> Option<GeoInfo> {
-        let base = self.api_base.as_ref()?;
+        for base in &self.api_bases {
+            if let Some(info) = self.lookup_http_base(base, ip, net_cfg) {
+                return Some(info);
+            }
+        }
+        None
+    }
+
+    fn lookup_http_base(&self, base: &str, ip: IpAddr, net_cfg: &NetConfig) -> Option<GeoInfo> {
         let effective = if base.contains("{ip}") {
             base.replacen("{ip}", &ip.to_string(), 1)
         } else {
-            base.clone()
+            base.to_string()
         };
         let (host, port, prefix, use_tls) = parse_http_base(&effective)?;
         let path = if base.contains("{ip}") {
@@ -197,25 +227,13 @@ impl GeoResolver {
             p
         };
         let mut cfg = net_cfg.clone();
-        cfg.timeout = self.timeout.min(net_cfg.timeout);
+        cfg.timeout = self.timeout.min(net_cfg.timeout).max(Duration::from_millis(500));
         cfg.tls_verify = true;
         cfg.max_response = 64 * 1024;
         let (_, raw) =
             net::http_exchange(&host, port, "GET", &path, &[], None, use_tls, &cfg, None).ok()?;
         let resp = crate::fingerprint::parse_http_response(&raw)?;
-        let parsed: ApiGeoResponse = serde_json::from_slice(&resp.body).ok()?;
-        if parsed.status.as_deref().is_some_and(|s| s != "success") || parsed.success == Some(false) {
-            return None;
-        }
-        let code = parsed.country_code.unwrap_or_default().to_ascii_uppercase();
-        if code.is_empty() {
-            return None;
-        }
-        Some(GeoInfo {
-            country_code: code,
-            country_name: parsed.country.unwrap_or_else(|| "Unknown".to_string()),
-            city: parsed.city,
-        })
+        parse_api_json(&resp.body)
     }
 
     /// Resolves an IP to a country, using cache first.
@@ -238,14 +256,93 @@ impl GeoResolver {
     }
 }
 
-#[derive(Deserialize)]
-struct ApiGeoResponse {
-    status: Option<String>,
-    success: Option<bool>,
-    country: Option<String>,
-    #[serde(alias = "countryCode", alias = "country_code")]
-    country_code: Option<String>,
-    city: Option<String>,
+fn country_name_for_code(code: &str) -> String {
+    crate::analytics::world_map()
+        .by_code(code)
+        .map(|country| country.name.clone())
+        .unwrap_or_else(|| code.to_string())
+}
+
+fn parse_api_json(body: &[u8]) -> Option<GeoInfo> {
+    let value: Value = serde_json::from_slice(body).ok()?;
+    if value
+        .get("status")
+        .and_then(Value::as_str)
+        .is_some_and(|status| !status.eq_ignore_ascii_case("success") && status != "200")
+    {
+        return None;
+    }
+    if value.get("success").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    if let Some(code) = value.get("response_code") {
+        let ok = code.as_str() == Some("200") || code.as_i64() == Some(200);
+        if !ok {
+            return None;
+        }
+    }
+
+    let raw_code = value
+        .get("country_code")
+        .or_else(|| value.get("countryCode"))
+        .or_else(|| value.get("country_code2"))
+        .or_else(|| {
+            value
+                .get("network")
+                .and_then(|n| n.get("autonomous_system"))
+                .and_then(|a| a.get("country"))
+        })
+        .and_then(Value::as_str)
+        .or_else(|| {
+            value
+                .get("country")
+                .and_then(Value::as_str)
+                .filter(|s| s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic()))
+        })?;
+    let code = raw_code.trim().to_ascii_uppercase();
+    if code.len() != 2 || code == "ZZ" || code == "-9" {
+        return None;
+    }
+
+    let raw_name = value
+        .get("country_name")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            value
+                .get("country")
+                .and_then(Value::as_str)
+                .filter(|s| !(s.len() == 2 && s.chars().all(|c| c.is_ascii_alphabetic())))
+        })
+        .or_else(|| {
+            value
+                .get("location")
+                .and_then(|l| l.get("country"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown"));
+    let country_name = raw_name
+        .map(str::to_string)
+        .unwrap_or_else(|| country_name_for_code(&code));
+
+    let city = value
+        .get("city")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            value
+                .get("location")
+                .and_then(|l| l.get("city"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Some(GeoInfo {
+        country_code: code,
+        country_name,
+        city,
+    })
 }
 
 fn parse_http_base(base: &str) -> Option<(String, u16, String, bool)> {
@@ -353,5 +450,63 @@ mod tests {
             parse_http_base("http://ip-api.com/json/"),
             Some(("ip-api.com".to_string(), 80, "/json/".to_string(), false))
         );
+    }
+
+    #[test]
+    fn parses_all_builtin_geo_provider_formats() {
+        let country_is = br#"{"ip":"194.108.117.16","country":"CZ"}"#;
+        let cz = parse_api_json(country_is).unwrap();
+        assert_eq!(cz.country_code, "CZ");
+        assert!(!cz.country_name.is_empty());
+        assert_ne!(cz.country_name, "Unknown");
+
+        let ip_guide = br#"{
+            "ip":"104.154.89.105",
+            "network":{"autonomous_system":{"country":"US"}},
+            "location":{"city":"Council Bluffs","country":"United States"}
+        }"#;
+        let us = parse_api_json(ip_guide).unwrap();
+        assert_eq!(us.country_code, "US");
+        assert_eq!(us.country_name, "United States");
+        assert_eq!(us.city.as_deref(), Some("Council Bluffs"));
+
+        let ip_api = br#"{"status":"success","country":"Germany","countryCode":"DE","city":"Berlin"}"#;
+        let de = parse_api_json(ip_api).unwrap();
+        assert_eq!(de.country_code, "DE");
+        assert_eq!(de.country_name, "Germany");
+        assert_eq!(de.city.as_deref(), Some("Berlin"));
+
+        let iplocation = br#"{"response_code":"200","country_name":"Czechia","country_code2":"CZ"}"#;
+        let cz2 = parse_api_json(iplocation).unwrap();
+        assert_eq!(cz2.country_code, "CZ");
+        assert_eq!(cz2.country_name, "Czechia");
+
+        assert!(parse_api_json(br#"{"status":"fail"}"#).is_none());
+        assert!(parse_api_json(br#"{"country":"ZZ"}"#).is_none());
+    }
+
+    #[test]
+    fn default_and_legacy_api_bases_use_fallback_chain() {
+        let resolver = GeoResolver::new(
+            Path::new("/nonexistent"),
+            Some(DEFAULT_GEO_API_BASE.to_string()),
+            true,
+            Duration::from_secs(1),
+        );
+        assert!(resolver.api_bases.len() >= 3);
+        let legacy = GeoResolver::new(
+            Path::new("/nonexistent"),
+            Some("https://ipwho.is/{ip}".to_string()),
+            true,
+            Duration::from_secs(1),
+        );
+        assert!(legacy.api_bases.len() >= 3);
+        let custom = GeoResolver::new(
+            Path::new("/nonexistent"),
+            Some("http://127.0.0.1:1/geo/".to_string()),
+            true,
+            Duration::from_secs(1),
+        );
+        assert_eq!(custom.api_bases, vec!["http://127.0.0.1:1/geo/".to_string()]);
     }
 }

@@ -114,10 +114,23 @@ impl ServerCertVerifier for NoCertificateVerification {
 
 fn load_root_store() -> RootCertStore {
     let mut store = RootCertStore::empty();
-    let path = std::env::var_os("SSL_CERT_FILE")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("/etc/ssl/certs/ca-certificates.crt"));
-    if let Ok(pem) = std::fs::read_to_string(path) {
+    let mut paths = Vec::new();
+    if let Some(path) = std::env::var_os("SSL_CERT_FILE") {
+        paths.push(std::path::PathBuf::from(path));
+    }
+    paths.extend(
+        [
+            "/etc/ssl/certs/ca-certificates.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+            "/etc/ssl/cert.pem",
+        ]
+        .into_iter()
+        .map(std::path::PathBuf::from),
+    );
+    for path in paths {
+        let Ok(pem) = std::fs::read_to_string(path) else {
+            continue;
+        };
         for block in pem.split("-----BEGIN CERTIFICATE-----").skip(1) {
             let Some(end) = block.find("-----END CERTIFICATE-----") else {
                 continue;
@@ -128,7 +141,48 @@ fn load_root_store() -> RootCertStore {
             }
         }
     }
+    #[cfg(target_os = "windows")]
+    if store.is_empty() {
+        load_windows_root_store(&mut store);
+    }
     store
+}
+
+#[cfg(target_os = "windows")]
+fn load_windows_root_store(store: &mut RootCertStore) {
+    use windows_sys::Win32::Security::Cryptography::{
+        CERT_CONTEXT, CertCloseStore, CertEnumCertificatesInStore, CertOpenSystemStoreW,
+    };
+    static ROOT_NAME: &[u16] = &[
+        b'R' as u16,
+        b'O' as u16,
+        b'O' as u16,
+        b'T' as u16,
+        0,
+    ];
+    let handle = unsafe { CertOpenSystemStoreW(0, ROOT_NAME.as_ptr()) };
+    if handle.is_null() {
+        return;
+    }
+    let mut current: *const CERT_CONTEXT = std::ptr::null();
+    loop {
+        let next = unsafe { CertEnumCertificatesInStore(handle, current) };
+        if next.is_null() {
+            break;
+        }
+        let cert = unsafe { &*next };
+        if !cert.pbCertEncoded.is_null() && cert.cbCertEncoded > 0 {
+            let der = unsafe {
+                std::slice::from_raw_parts(cert.pbCertEncoded, cert.cbCertEncoded as usize)
+            }
+            .to_vec();
+            let _ = store.add(CertificateDer::from(der));
+        }
+        current = next;
+    }
+    unsafe {
+        CertCloseStore(handle, 0);
+    }
 }
 
 fn build_tls_config(verify: bool) -> Arc<ClientConfig> {

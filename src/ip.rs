@@ -213,6 +213,73 @@ pub fn parse_import_file(path: &std::path::Path) -> Result<Vec<IpRange>, String>
     parse_import_text(&text)
 }
 
+/// An entry in an Import list: an IP range/CIDR or a DNS hostname.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportEntry {
+    Range(IpRange),
+    Host(String),
+}
+
+fn parse_hostname_token(line: &str) -> Option<String> {
+    let trimmed = line.trim().trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.len() > 253 || !trimmed.contains('.') || !trimmed.is_ascii() {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|c| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.'))
+    {
+        return None;
+    }
+    let labels: Vec<&str> = trimmed.split('.').collect();
+    if labels.len() < 2
+        || labels
+            .iter()
+            .any(|label| label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-'))
+    {
+        return None;
+    }
+    Some(trimmed.to_ascii_lowercase())
+}
+
+/// Parses an import file. Each line may be an IP, IP range, CIDR block or a
+/// DNS hostname; comments (`#`, `//`) and blank lines are ignored.
+pub fn parse_import_entries_text(text: &str) -> Result<Vec<ImportEntry>, String> {
+    let mut entries = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        match parse_ip_expr(line) {
+            Ok(range) => entries.push(ImportEntry::Range(range)),
+            Err(ip_err) => match parse_hostname_token(line) {
+                Some(host) => entries.push(ImportEntry::Host(host)),
+                None => {
+                    return Err(format!(
+                        "[IP Loader] Wrong list format at line {}: {ip_err}",
+                        idx + 1
+                    ));
+                }
+            },
+        }
+    }
+    if entries.is_empty() {
+        return Err("Empty IP list.".to_string());
+    }
+    Ok(entries)
+}
+
+pub fn parse_import_entries_file(path: &std::path::Path) -> Result<Vec<ImportEntry>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("[IP Loader] Cannot open IP list {}: {e}", path.display()))?;
+    parse_import_entries_text(&text)
+}
+
 /// Wraps bare IPv6 literals in brackets for URL/Host usage.
 pub fn bracket_host(host: &str) -> String {
     let trimmed = host.trim();
@@ -527,6 +594,25 @@ mod tests {
         assert_eq!(ranges[3].version, IpVersion::V6);
         assert!(parse_import_text("# only comments\n").is_err());
         assert!(parse_import_text("10.0.0.1-10.0.0.3\nnot-an-ip").is_err());
+    }
+
+    #[test]
+    fn import_entries_accept_hostnames_and_mixed_lists() {
+        let text = "# public hosts\nscanme.nmap.org\nbadssl.com # tls demo\n10.0.0.1-10.0.0.2\n2001:db8::1\n";
+        let entries = parse_import_entries_text(text).unwrap();
+        assert_eq!(
+            entries,
+            vec![
+                ImportEntry::Host("scanme.nmap.org".to_string()),
+                ImportEntry::Host("badssl.com".to_string()),
+                ImportEntry::Range(parse_ip_expr("10.0.0.1-10.0.0.2").unwrap()),
+                ImportEntry::Range(parse_ip_expr("2001:db8::1").unwrap()),
+            ]
+        );
+        assert!(parse_import_entries_text("not-an-ip").is_err());
+        assert!(parse_import_entries_text("-bad.example.com").is_err());
+        assert!(parse_import_entries_text("http://example.com").is_err());
+        assert!(parse_import_entries_text("# only comments\n").is_err());
     }
 
     #[test]

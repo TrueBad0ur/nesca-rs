@@ -8,7 +8,10 @@ use crate::fingerprint::{
     resolve_redirect_path, response_summary, Category, HttpResponse,
 };
 use crate::geo::GeoResolver;
-use crate::ip::{bracket_host, format_ip, parse_import_file, parse_ip_expr, DnsMask, DnsMaskIter, IpRange};
+use crate::ip::{
+    bracket_host, format_ip, parse_import_entries_file, parse_ip_expr, DnsMask, DnsMaskIter,
+    ImportEntry, IpRange,
+};
 use crate::model::{
     FoundRecord, JobContract, LogLevel, LogLine, ProbeExchange, ScanStats, ScanSummary,
 };
@@ -105,6 +108,7 @@ struct Plan {
     label: String,
     iter: TargetIter,
     ranges: Vec<IpRange>,
+    hosts: Vec<String>,
 }
 
 enum TargetIter {
@@ -112,6 +116,13 @@ enum TargetIter {
         ranges: Vec<IpRange>,
         range_idx: usize,
         next: u128,
+        buffer: VecDeque<String>,
+        shuffle: bool,
+    },
+    Import {
+        entries: Vec<ImportEntry>,
+        idx: usize,
+        range_next: Option<u128>,
         buffer: VecDeque<String>,
         shuffle: bool,
     },
@@ -140,6 +151,16 @@ impl TargetIter {
             ranges,
             range_idx: 0,
             next,
+            buffer: VecDeque::new(),
+            shuffle,
+        }
+    }
+
+    fn import(entries: Vec<ImportEntry>, shuffle: bool) -> Self {
+        Self::Import {
+            entries,
+            idx: 0,
+            range_next: None,
             buffer: VecDeque::new(),
             shuffle,
         }
@@ -206,6 +227,51 @@ impl TargetIter {
                     }
                 }
             },
+            TargetIter::Import {
+                entries,
+                idx,
+                range_next,
+                buffer,
+                shuffle,
+            } => loop {
+                if let Some(host) = buffer.pop_front() {
+                    return Some(host);
+                }
+                let entry = entries.get(*idx)?;
+                match entry {
+                    ImportEntry::Host(host) => {
+                        let host = host.clone();
+                        *idx += 1;
+                        return Some(host);
+                    }
+                    ImportEntry::Range(range) => {
+                        let range = *range;
+                        let cursor = range_next.unwrap_or(range.start);
+                        if cursor > range.end {
+                            *range_next = None;
+                            *idx += 1;
+                            continue;
+                        }
+                        let remaining = range.end.saturating_sub(cursor).saturating_add(1);
+                        let take = remaining.min(10_000);
+                        let mut batch: Vec<String> = (0..take)
+                            .map(|offset| format_ip(cursor + offset, range.version))
+                            .collect();
+                        if *shuffle {
+                            shuffle_vec(&mut batch);
+                        }
+                        buffer.extend(batch);
+                        let overflow = cursor.checked_add(take).is_none();
+                        let next_cursor = cursor.saturating_add(take);
+                        if overflow || next_cursor > range.end {
+                            *range_next = None;
+                            *idx += 1;
+                        } else {
+                            *range_next = Some(next_cursor);
+                        }
+                    }
+                }
+            },
             TargetIter::Dns { buffer, pos, iter } => {
                 if *pos < buffer.len() {
                     let host = buffer[*pos].clone();
@@ -231,6 +297,7 @@ fn build_plan(config: &ScanConfig) -> Result<Plan, String> {
                 label: config.target.trim().to_string(),
                 iter: TargetIter::ranges(vec![range], config.shuffle),
                 ranges: vec![range],
+                hosts: Vec::new(),
             })
         }
         ScanMode::Dns => {
@@ -244,6 +311,7 @@ fn build_plan(config: &ScanConfig) -> Result<Plan, String> {
                 label: format!("{}{}", config.target.trim(), config.tld.trim()),
                 iter: TargetIter::dns(mask, config.shuffle),
                 ranges: Vec::new(),
+                hosts: Vec::new(),
             })
         }
         ScanMode::Import => {
@@ -261,10 +329,22 @@ fn build_plan(config: &ScanConfig) -> Result<Plan, String> {
                     ));
                 }
             };
-            let ranges = parse_import_file(&path)?;
-            let total: u64 = ranges
-                .iter()
-                .fold(0u64, |acc, r| acc.saturating_add(r.len_u64()));
+            let entries = parse_import_entries_file(&path)?;
+            let mut ranges = Vec::new();
+            let mut hosts = Vec::new();
+            let mut total = 0u64;
+            for entry in &entries {
+                match entry {
+                    ImportEntry::Range(range) => {
+                        ranges.push(*range);
+                        total = total.saturating_add(range.len_u64());
+                    }
+                    ImportEntry::Host(host) => {
+                        hosts.push(host.clone());
+                        total = total.saturating_add(1);
+                    }
+                }
+            }
             if total == 0 {
                 return Err("Empty IP list.".to_string());
             }
@@ -276,8 +356,9 @@ fn build_plan(config: &ScanConfig) -> Result<Plan, String> {
             Ok(Plan {
                 total,
                 label,
-                iter: TargetIter::ranges(ranges.clone(), config.shuffle),
+                iter: TargetIter::import(entries, config.shuffle),
                 ranges,
+                hosts,
             })
         }
     }
@@ -319,6 +400,19 @@ pub fn inspect_targets(config: &ScanConfig) -> Result<TargetInfo, String> {
             }
             cursor = chunk_end + 1;
         }
+    }
+    for host in &plan.hosts {
+        if jobs.len() >= MAX_JOBS {
+            break;
+        }
+        jobs.push(JobContract {
+            index,
+            start_ip: host.clone(),
+            end_ip: String::new(),
+            count: 1,
+            status: "WANTED".to_string(),
+        });
+        index += 1;
     }
     if jobs.is_empty() {
         jobs.push(JobContract {
@@ -510,7 +604,17 @@ fn scan_http_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
     }
 
     let raw_text = decode_text(&last_raw);
-    if let Some(needle) = shared.wordlists.negative_match(&raw_text) {
+    // Only use the HTML <title> for negative matching when present; matching
+    // the full body against the embedded list produces false positives on
+    // ordinary pages (e.g. "support" contains "sport").
+    let negative_text = match last_resp.as_ref() {
+        Some(resp) => {
+            let body = resp.body_text();
+            extract_title(&body).unwrap_or(body)
+        }
+        None => decode_text(&last_raw),
+    };
+    if let Some(needle) = shared.wordlists.negative_match_strict(&negative_text) {
         let mut stats = shared.stats.lock().unwrap();
         stats.filtered += 1;
         drop(stats);
@@ -1133,7 +1237,7 @@ fn scan_rtsp_port(shared: &Shared, host: &str, port: u16) -> PortScanOutcome {
         stats.activity += 1;
     }
     let raw_text = decode_text(&out.response);
-    if let Some(needle) = shared.wordlists.negative_match(&raw_text) {
+    if let Some(needle) = shared.wordlists.negative_match_strict(&raw_text) {
         shared.stats.lock().unwrap().filtered += 1;
         emit_log(
             shared,
@@ -1498,7 +1602,7 @@ pub fn start_scan(config: ScanConfig, wordlists: Wordlists) -> Result<ScanHandle
             Some(config.geo_api_base.clone())
         },
         config.geo_lookup,
-        config.timeout.min(Duration::from_secs(2)),
+        config.timeout.min(Duration::from_secs(4)),
     ));
     let worker_count = {
         let total = plan.total.min(10_000) as usize;
@@ -1621,7 +1725,7 @@ pub fn start_scan(config: ScanConfig, wordlists: Wordlists) -> Result<ScanHandle
             &shared,
             LogLevel::Ok,
             format!(
-                "Done. Saved <u>{}</u> of <u>{}</u> nodes.",
+                "Done. Saved {} of {} nodes.",
                 summary.stats.saved, summary.stats.found
             ),
         );

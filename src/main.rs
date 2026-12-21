@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                NESCA_DATA_DIR      working directory for lists, restore.json and negatives (default: cwd)\n\
                NESCA_OUTPUT_DIR    results directory (default: data dir)\n\
                NESCA_GEOIP_DB      path to GeoLite2-Country.mmdb\n\
-               NESCA_GEO_API_URL   geo API base URL (default: https://ipwho.is/{{ip}})\n\
+               NESCA_GEO_API_URL   geo API base URL (default: https://api.country.is/{{ip}}; built-in fallbacks)\n\
                NESCA_GEO_LOOKUP    set 0/false to disable geolocation lookups\n",
             env!("CARGO_PKG_VERSION")
         );
