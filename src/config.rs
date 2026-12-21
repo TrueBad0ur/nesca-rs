@@ -8,10 +8,20 @@ use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ScanInputMode {
+    #[default]
+    Ip,
+    Dns,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct SessionData {
     pub tab: usize,
+    pub scan_mode: ScanInputMode,
+    pub port_presets: Vec<String>,
     pub ip_input: String,
     pub ports_ip: String,
     pub threads_ip: String,
@@ -46,6 +56,8 @@ impl Default for SessionData {
     fn default() -> Self {
         Self {
             tab: 3, // original UI opens on NS/Track tab
+            scan_mode: ScanInputMode::Ip,
+            port_presets: vec!["all".to_string()],
             ip_input: "1.1.1.1-255.255.255.255".to_string(),
             ports_ip: DEFAULT_PORTS.to_string(),
             threads_ip: "200".to_string(),
@@ -125,7 +137,9 @@ mod tests {
     fn session_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let mut data = SessionData::default();
-        data.tab = 1;
+        data.tab = 0;
+        data.scan_mode = ScanInputMode::Dns;
+        data.port_presets = vec!["ssh".to_string(), "cameras".to_string()];
         data.ip_input = "10.0.0.1-10.0.0.5".to_string();
         data.dns_mask = "[09][az][0-]".to_string();
         data.shuffle = false;
@@ -161,5 +175,7 @@ mod tests {
         assert_eq!(d.proxy_port, "3128");
         assert!(!d.tls_verify);
         assert!(d.geo_api_base.starts_with("https://"));
+        assert_eq!(d.scan_mode, ScanInputMode::Ip);
+        assert_eq!(d.port_presets, vec!["all".to_string()]);
     }
 }

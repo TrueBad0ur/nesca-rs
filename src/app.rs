@@ -8,7 +8,7 @@ use crate::brute::{self, BruteLimiter, SshBruteOutcome};
 use crate::camera::{self, StreamCandidate};
 use crate::fingerprint::Category;
 use crate::ftp::{self, FtpClient, FtpEntry};
-use crate::config::SessionData;
+use crate::config::{ScanInputMode, SessionData};
 use crate::ip::DnsMask;
 use crate::model::{
     FoundRecord, JobContract, LogLevel, LogLine, ProbeExchange, ScanStats, StatsHistory, VisualMode,
@@ -188,6 +188,21 @@ impl AppState {
 
     pub fn with_dirs(data_dir: PathBuf, output_dir: PathBuf) -> Result<Self, String> {
         let mut session = SessionData::load(&data_dir).unwrap_or_default();
+        // Old UI had separate IP (0) and DNS (1) tabs; both are now in Scan (0).
+        if session.tab == 1 {
+            session.tab = 0;
+            session.scan_mode = ScanInputMode::Dns;
+        }
+        let active_ports = match session.scan_mode {
+            ScanInputMode::Ip => session.ports_ip.trim(),
+            ScanInputMode::Dns => session.ports_dns.trim(),
+        };
+        if session.port_presets == ["all"] && active_ports != crate::ports::DEFAULT_PORTS {
+            // Legacy session had custom ports; serde filled presets with defaults.
+            session.port_presets.clear();
+        } else if session.port_presets.is_empty() && active_ports == crate::ports::DEFAULT_PORTS {
+            session.port_presets = vec!["all".to_string()];
+        }
         if session.geo_api_base.trim() == "https://ipwho.is/{ip}" {
             session.geo_api_base = crate::geo::DEFAULT_GEO_API_BASE.to_string();
         }
@@ -344,37 +359,39 @@ impl AppState {
     /// Builds a validated scanner configuration for the active tab.
     pub fn build_scan_config(&mut self) -> Result<ScanConfig, String> {
         let (mode, target, tld, ports_raw, threads_raw, timeout_raw) = match self.session.tab {
-            0 => (
-                ScanMode::Ip,
-                self.session.ip_input.trim().to_string(),
-                String::new(),
-                self.session.ports_ip.clone(),
-                self.session.threads_ip.clone(),
-                self.session.timeout_ip.clone(),
-            ),
-            1 => {
-                // Original behaviour: dots inside the DNS mask split off the TLD.
-                if self.session.dns_mask.contains('.') {
-                    let mask_owned = self.session.dns_mask.clone();
-                    let (mask, rest) = mask_owned
-                        .split_once('.')
-                        .unwrap_or((mask_owned.as_str(), ""));
-                    self.session.dns_mask = mask.to_string();
-                    self.session.dns_tld = format!(".{rest}");
+            0 => match self.session.scan_mode {
+                ScanInputMode::Ip => (
+                    ScanMode::Ip,
+                    self.session.ip_input.trim().to_string(),
+                    String::new(),
+                    self.session.ports_ip.clone(),
+                    self.session.threads_ip.clone(),
+                    self.session.timeout_ip.clone(),
+                ),
+                ScanInputMode::Dns => {
+                    // Original behaviour: dots inside the DNS mask split off the TLD.
+                    if self.session.dns_mask.contains('.') {
+                        let mask_owned = self.session.dns_mask.clone();
+                        let (mask, rest) = mask_owned
+                            .split_once('.')
+                            .unwrap_or((mask_owned.as_str(), ""));
+                        self.session.dns_mask = mask.to_string();
+                        self.session.dns_tld = format!(".{rest}");
+                    }
+                    let mask = self.session.dns_mask.trim().to_string();
+                    let tld = self.session.dns_tld.trim().to_string();
+                    DnsMask::new(&mask, &tld)
+                        .map_err(|e| format!("DNS-Mode error: {e}"))?;
+                    (
+                        ScanMode::Dns,
+                        mask,
+                        tld,
+                        self.session.ports_dns.clone(),
+                        self.session.threads_dns.clone(),
+                        self.session.timeout_dns.clone(),
+                    )
                 }
-                let mask = self.session.dns_mask.trim().to_string();
-                let tld = self.session.dns_tld.trim().to_string();
-                DnsMask::new(&mask, &tld)
-                    .map_err(|e| format!("DNS-Mode error: {e}"))?;
-                (
-                    ScanMode::Dns,
-                    mask,
-                    tld,
-                    self.session.ports_dns.clone(),
-                    self.session.threads_dns.clone(),
-                    self.session.timeout_dns.clone(),
-                )
-            }
+            },
             2 => {
                 let path = self.session.import_path.trim().to_string();
                 if path.is_empty() {
@@ -906,10 +923,10 @@ impl AppState {
         self.close_record_window();
     }
 
-    /// Switches the main IP/DNS/Import/NS-Track page and dismisses any open
+    /// Switches the main Scan/Import/NS-Track page and dismisses any open
     /// overlay panels or console windows so the page is actually visible.
     pub fn switch_tab(&mut self, tab: usize) {
-        if tab > 3 {
+        if !matches!(tab, 0 | 2 | 3) {
             return;
         }
         self.session.tab = tab;
@@ -1906,9 +1923,45 @@ mod tests {
     }
 
     #[test]
+    fn legacy_dns_tab_and_custom_ports_session_migrates() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        std::fs::write(
+            SessionData::restore_path(dir.path()),
+            r#"{"tab":1,"ports_dns":"22,80"}"#,
+        )
+        .unwrap();
+        let app = AppState::with_dirs(dir.path().to_path_buf(), out.path().to_path_buf()).unwrap();
+        assert_eq!(app.session.tab, 0);
+        assert_eq!(app.session.scan_mode, ScanInputMode::Dns);
+        assert_eq!(app.session.ports_dns, "22,80");
+        assert!(app.session.port_presets.is_empty());
+    }
+
+    #[test]
+    fn merged_scan_tab_switches_between_ip_and_dns_config() {
+        let (_dir, mut app) = temp_app();
+        app.session.tab = 0;
+        app.session.scan_mode = ScanInputMode::Ip;
+        app.session.ip_input = "10.0.0.1, 10.0.0.2".to_string();
+        let cfg = app.build_scan_config().unwrap();
+        assert_eq!(cfg.mode, ScanMode::Ip);
+        assert_eq!(cfg.target, "10.0.0.1, 10.0.0.2");
+
+        app.session.scan_mode = ScanInputMode::Dns;
+        app.session.dns_mask = "[09][az]".to_string();
+        app.session.dns_tld = ".mobi".to_string();
+        let cfg = app.build_scan_config().unwrap();
+        assert_eq!(cfg.mode, ScanMode::Dns);
+        assert_eq!(cfg.target, "[09][az]");
+        assert_eq!(cfg.tld, ".mobi");
+    }
+
+    #[test]
     fn dns_dot_splits_tld_and_validates_mask() {
         let (_dir, mut app) = temp_app();
-        app.session.tab = 1;
+        app.session.tab = 0;
+        app.session.scan_mode = ScanInputMode::Dns;
         app.session.dns_mask = "[09][az].mobi".to_string();
         app.session.dns_tld = ".old".to_string();
         let cfg = app.build_scan_config().unwrap();

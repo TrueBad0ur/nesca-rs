@@ -10,8 +10,8 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
 
 ## Features
 
-- **Same one-window cyberpunk UI**: 500×800 frameless window, IP Scan / DNS Scan /
-  Import / NS-Track tabs, gradient LEDs, neon logo, graph modes, log console and
+- **Same one-window cyberpunk UI**: 500×800 frameless window, Scan / Import /
+  NS-Track tabs, gradient LEDs, neon logo, graph modes, log console and
   bottom status bar. Drag the header to move the window (native Win32 drag on
   Windows). Rendered entirely on the CPU (`egui_software_backend` +
   `softbuffer`): no OpenGL, Mesa or GPU driver is required, so it works on
@@ -27,11 +27,15 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   bits 2-8 HTML debug logging, and all 8 enable full debug output.
 - **IPv4 and IPv6 parity** for targets, CIDR, ranges, import files, DNS masks,
   result links (`[2001:db8::1]:port`) and HTTP `Host` headers.
-- **Target input**:
-  - IP Scan: `1.2.3.4`, `1.2.3.4-1.2.3.200`, `192.168.0.0/24`, `2001:db8::1`,
+- **Target input** in one **Scan** tab with an `IP` / `DNS` mode switch:
+  - IP mode: `1.2.3.4`, `1.2.3.4-1.2.3.200`, `192.168.0.0/24`, `2001:db8::1`,
     `2001:db8::1-2001:db8::ff`, `2001:db8::/64`, and comma-separated lists such as
     `45.33.32.156, 194.108.117.16, 10.0.0.0/24`
-  - DNS Scan: original masks `[09][az][0-]`, shorthands `\d`, `\w`, `\l` and TLD
+  - DNS mode: original masks `[09][az][0-]`, shorthands `\d`, `\w`, `\l` and TLD
+  - Service preset chips (`All`, `Cameras`, `SSH`, `FTP`, `Telnet`, `HTTP`, `RTSP`)
+    multi-select and fill the active mode's `PORTS` field with the matching port
+    union (e.g. Cameras adds `554`, `8000`, `8443`, `34567`, `37777`); manual port
+    edits clear the preset selection, and `:Default ports` restores `All`.
   - Import: `#`/`//` comments, one IP/range/CIDR or DNS hostname per line
     (hostnames use the proper HTTP `Host`/TLS SNI when probing virtual-hosted sites).
     Choosing a file only selects it; edit ports/threads/timeout and press `Start`
@@ -39,7 +43,7 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   redirects, proxy support (HTTP + CONNECT), negative-response filtering,
   wordlists embedded from the original (overridable from `<data>/pwd_lists/`).
   HTTPS probing accepts self-signed certificates for scanner targets by default;
-  the `TLS:ON/OFF` toggle on the IP scan tab enables verified TLS against system CA roots.
+  the `TLS:ON/OFF` toggle on the Scan tab enables verified TLS against system CA roots.
 - **SSH service discovery**: the default port set includes `22`, `23` and `443`;
   hosts exposing SSH are recorded with their banner even when no matching
   credentials are found. Clicking an SSH finding opens its action panel.

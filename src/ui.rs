@@ -3,6 +3,7 @@
 
 use crate::analytics::{self, MapService};
 use crate::app::{AppState, FtpPreview, ScanStatus};
+use crate::config::{ScanInputMode, SessionData};
 use crate::fingerprint::Category;
 use crate::model::{FoundRecord, LogLine, LogLevel, ScanStats, VisualMode};
 use crate::netmap::{self, GraphEdgeKind, GraphNodeKind, NetworkGraph};
@@ -788,28 +789,28 @@ impl NescaApp {
     }
 
     fn draw_tabs(&mut self, ui: &mut egui::Ui, origin: Pos2) {
-        let tab_names = ["IP Scan", "DNS Scan", "Import", "NS/Track"];
+        let tabs = [(0usize, "Scan"), (2usize, "Import"), (3usize, "NS/Track")];
         let running = self.state.is_running();
         let current = self.state.session.tab;
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        for (i, name) in tab_names.iter().enumerate() {
+        for (pos, (tab_id, name)) in tabs.iter().enumerate() {
             let rect = Rect::from_min_size(
-                Pos2::new(origin.x + 12.0 + i as f32 * 70.0, origin.y + 32.0),
+                Pos2::new(origin.x + 12.0 + pos as f32 * 70.0, origin.y + 32.0),
                 Vec2::new(68.0, 18.0),
             );
-            let enabled = !running || i == current || i == 3;
+            let enabled = !running || *tab_id == current || *tab_id == 3;
             let resp = button(
                 ui,
                 rect,
                 name,
-                if i == current { Color32::WHITE } else { TEXT },
+                if *tab_id == current { Color32::WHITE } else { TEXT },
                 enabled,
-                i == current,
+                *tab_id == current,
                 7.5,
             );
             if resp.clicked() {
-                self.state.switch_tab(i);
+                self.state.switch_tab(*tab_id);
             }
         }
         // Divider line under header.
@@ -864,86 +865,223 @@ impl NescaApp {
         // Labels and inputs layout coordinates relative to window origin.
         match tab {
             0 => {
-                let session = &mut self.state.session;
-                label(painter, origin, 40.0, 78.0, "IP RANGE");
-                input_field_ui(ui, origin, 110.0, 70.0, 221.0, 20.0, &mut session.ip_input, 8.5, false)
-                    .on_hover_text("IP, range, CIDR or comma-separated list (e.g. 1.2.3.4, 5.6.7.0/24)");
-                label(painter, origin, 54.0, 108.0, "PORTS");
-                input_field_ui(ui, origin, 110.0, 100.0, 221.0, 20.0, &mut session.ports_ip, 8.0, false);
-                let _ = button(
-                    ui,
-                    rect_at(origin, 337.0, 102.0, 67.0, 16.0),
-                    ":Default ports",
-                    TEXT,
-                    true,
-                    false,
-                    6.0,
-                );
-                let restore_clicked = ui.interact(
-                    rect_at(origin, 337.0, 102.0, 67.0, 16.0),
-                    Id::new("restore_ports_ip"),
-                    Sense::click(),
-                ).clicked();
-                if restore_clicked {
-                    session.ports_ip = crate::ports::DEFAULT_PORTS.to_string();
-                }
-                label(painter, origin, 40.0, 138.0, "THREADS");
-                input_field_ui(ui, origin, 110.0, 130.0, 51.0, 20.0, &mut session.threads_ip, 8.5, false);
-                label(painter, origin, 220.0, 138.0, "TIMEOUT");
-                input_field_ui(ui, origin, 280.0, 130.0, 51.0, 20.0, &mut session.timeout_ip, 8.5, false);
-                let tls_rect = rect_at(origin, 337.0, 130.0, 67.0, 20.0);
-                if button(
-                    ui,
-                    tls_rect,
-                    if session.tls_verify { "TLS:ON" } else { "TLS:OFF" },
-                    if session.tls_verify { GREEN } else { TEXT },
-                    true,
-                    session.tls_verify,
-                    6.0,
-                )
-                .on_hover_text("Verify HTTPS certificates; off for self-signed scanner targets")
-                .clicked()
+                let mut start_clicked = false;
                 {
-                    session.tls_verify = !session.tls_verify;
+                    let session = &mut self.state.session;
+                    let mut mode_clicked: Option<ScanInputMode> = None;
+                    for (label_txt, target_mode, x, w) in [
+                        ("IP", ScanInputMode::Ip, 30.0, 34.0),
+                        ("DNS", ScanInputMode::Dns, 66.0, 38.0),
+                    ] {
+                        let active = session.scan_mode == target_mode;
+                        if button(
+                            ui,
+                            rect_at(origin, x, 58.0, w, 18.0),
+                            label_txt,
+                            if active { Color32::WHITE } else { TEXT },
+                            !running,
+                            active,
+                            6.8,
+                        )
+                        .on_hover_text(match target_mode {
+                            ScanInputMode::Ip => "IP / IP range / CIDR / comma-separated list",
+                            ScanInputMode::Dns => "DNS mask + TLD / hostname prefix",
+                        })
+                        .clicked()
+                        {
+                            mode_clicked = Some(target_mode);
+                        }
+                    }
+                    if let Some(target_mode) = mode_clicked {
+                        if session.scan_mode != target_mode {
+                            session.scan_mode = target_mode;
+                            apply_selected_port_presets(session);
+                        }
+                    }
+                    match session.scan_mode {
+                        ScanInputMode::Ip => {
+                            input_field_ui(
+                                ui,
+                                origin,
+                                110.0,
+                                58.0,
+                                331.0,
+                                18.0,
+                                &mut session.ip_input,
+                                7.8,
+                                false,
+                            )
+                            .on_hover_text("IP, range, CIDR or comma-separated list (e.g. 1.2.3.4, 5.6.7.0/24)");
+                        }
+                        ScanInputMode::Dns => {
+                            input_field_ui(
+                                ui,
+                                origin,
+                                110.0,
+                                58.0,
+                                221.0,
+                                18.0,
+                                &mut session.dns_mask,
+                                7.8,
+                                false,
+                            )
+                            .on_hover_text("DNS mask or hostname prefix (e.g. [09][az], \\d\\l, scanme)");
+                            input_field_ui(
+                                ui,
+                                origin,
+                                337.0,
+                                58.0,
+                                104.0,
+                                18.0,
+                                &mut session.dns_tld,
+                                7.8,
+                                false,
+                            )
+                            .on_hover_text("TLD suffix (e.g. .mobi or .nmap.org)");
+                        }
+                    }
+
+                    // Service presets: toggles merge their ports into PORTS.
+                    let chip_rects = [
+                        (30.0, 32.0),
+                        (66.0, 52.0),
+                        (122.0, 32.0),
+                        (158.0, 32.0),
+                        (194.0, 44.0),
+                        (242.0, 40.0),
+                        (286.0, 40.0),
+                    ];
+                    let mut toggled: Option<&'static str> = None;
+                    for (preset, &(x, w)) in crate::ports::SERVICE_PRESETS
+                        .iter()
+                        .zip(chip_rects.iter())
+                    {
+                        let active = session.port_presets.iter().any(|p| p == preset.id);
+                        if button(
+                            ui,
+                            rect_at(origin, x, 84.0, w, 16.0),
+                            preset.label,
+                            if active { Color32::WHITE } else { MUTED },
+                            true,
+                            active,
+                            6.0,
+                        )
+                        .on_hover_text(format!(
+                            "{} ports: {} (fills PORTS, multi-select)",
+                            preset.label, preset.ports
+                        ))
+                        .clicked()
+                        {
+                            toggled = Some(preset.id);
+                        }
+                    }
+                    if let Some(id) = toggled {
+                        if id == "all" {
+                            session.port_presets = vec!["all".to_string()];
+                            apply_selected_port_presets(session);
+                        } else {
+                            session.port_presets.retain(|p| p != "all");
+                            if let Some(pos) = session.port_presets.iter().position(|p| p == id) {
+                                session.port_presets.remove(pos);
+                            } else {
+                                session.port_presets.push(id.to_string());
+                            }
+                            if !session.port_presets.is_empty() {
+                                apply_selected_port_presets(session);
+                            }
+                        }
+                    }
+
+                    let tls_rect = rect_at(origin, 379.0, 84.0, 62.0, 16.0);
+                    if button(
+                        ui,
+                        tls_rect,
+                        if session.tls_verify { "TLS:ON" } else { "TLS:OFF" },
+                        if session.tls_verify { GREEN } else { TEXT },
+                        true,
+                        session.tls_verify,
+                        5.8,
+                    )
+                    .on_hover_text("Verify HTTPS certificates; off for self-signed scanner targets")
+                    .clicked()
+                    {
+                        session.tls_verify = !session.tls_verify;
+                    }
+
+                    label(painter, origin, 30.0, 113.0, "PORTS");
+                    let mut ports_changed = false;
+                    {
+                        let ports_field = match session.scan_mode {
+                            ScanInputMode::Ip => &mut session.ports_ip,
+                            ScanInputMode::Dns => &mut session.ports_dns,
+                        };
+                        let before = ports_field.clone();
+                        let _ = input_field_ui(
+                            ui,
+                            origin,
+                            62.0,
+                            104.0,
+                            220.0,
+                            18.0,
+                            ports_field,
+                            7.5,
+                            false,
+                        )
+                        .on_hover_text("Comma-separated TCP ports");
+                        if *ports_field != before {
+                            ports_changed = true;
+                        }
+                    }
+                    if button(
+                        ui,
+                        rect_at(origin, 286.0, 105.0, 78.0, 16.0),
+                        ":Default ports",
+                        TEXT,
+                        true,
+                        false,
+                        5.8,
+                    )
+                    .clicked()
+                    {
+                        match session.scan_mode {
+                            ScanInputMode::Ip => session.ports_ip = crate::ports::DEFAULT_PORTS.to_string(),
+                            ScanInputMode::Dns => session.ports_dns = crate::ports::DEFAULT_PORTS.to_string(),
+                        }
+                        session.port_presets = vec!["all".to_string()];
+                    } else if ports_changed {
+                        session.port_presets.clear();
+                    }
+
+                    label(painter, origin, 30.0, 137.0, "THREADS");
+                    label(painter, origin, 200.0, 137.0, "TIMEOUT");
+                    match session.scan_mode {
+                        ScanInputMode::Ip => {
+                            input_field_ui(ui, origin, 110.0, 128.0, 51.0, 18.0, &mut session.threads_ip, 8.0, false);
+                            input_field_ui(ui, origin, 260.0, 128.0, 51.0, 18.0, &mut session.timeout_ip, 8.0, false);
+                        }
+                        ScanInputMode::Dns => {
+                            input_field_ui(ui, origin, 110.0, 128.0, 51.0, 18.0, &mut session.threads_dns, 8.0, false);
+                            input_field_ui(ui, origin, 260.0, 128.0, 51.0, 18.0, &mut session.timeout_dns, 8.0, false);
+                        }
+                    }
+                    let start_rect = rect_at(origin, 190.0, 160.0, 75.0, 23.0);
+                    let (text_color, label_txt) = if stopping {
+                        (YELLOW, "Wait...")
+                    } else if running {
+                        (RED, "Stop")
+                    } else {
+                        (Color32::from_rgb(145, 145, 145), "Start")
+                    };
+                    if button(ui, start_rect, label_txt, text_color, true, false, 8.0).clicked() {
+                        start_clicked = true;
+                    }
                 }
-                let start_rect = rect_at(origin, 190.0, 160.0, 75.0, 23.0);
-                let (text_color, label_txt) = if stopping {
-                    (YELLOW, "Wait...")
-                } else if running {
-                    (RED, "Stop")
-                } else {
-                    (Color32::from_rgb(145, 145, 145), "Start")
-                };
-                if button(ui, start_rect, label_txt, text_color, true, false, 8.0).clicked() {
-                    let _ = self.state.start_scan();
-                }
-            }
-            1 => {
-                let session = &mut self.state.session;
-                label(painter, origin, 30.0, 78.0, "DNS RANGE");
-                input_field_ui(ui, origin, 110.0, 70.0, 221.0, 20.0, &mut session.dns_mask, 8.5, false);
-                input_field_ui(ui, origin, 340.0, 70.0, 71.0, 20.0, &mut session.dns_tld, 8.5, false);
-                label(painter, origin, 54.0, 108.0, "PORTS");
-                input_field_ui(ui, origin, 110.0, 100.0, 221.0, 20.0, &mut session.ports_dns, 8.0, false);
-                let restore_rect = rect_at(origin, 337.0, 102.0, 67.0, 16.0);
-                let _ = button(ui, restore_rect, ":Default ports", TEXT, true, false, 6.0);
-                if ui.interact(restore_rect, Id::new("restore_ports_dns"), Sense::click()).clicked() {
-                    session.ports_dns = crate::ports::DEFAULT_PORTS.to_string();
-                }
-                label(painter, origin, 40.0, 138.0, "THREADS");
-                input_field_ui(ui, origin, 110.0, 130.0, 51.0, 20.0, &mut session.threads_dns, 8.5, false);
-                label(painter, origin, 220.0, 138.0, "TIMEOUT");
-                input_field_ui(ui, origin, 280.0, 130.0, 51.0, 20.0, &mut session.timeout_dns, 8.5, false);
-                let start_rect = rect_at(origin, 190.0, 160.0, 75.0, 23.0);
-                let (text_color, label_txt) = if stopping {
-                    (YELLOW, "Wait...")
-                } else if running {
-                    (RED, "Stop")
-                } else {
-                    (Color32::from_rgb(145, 145, 145), "Start")
-                };
-                if button(ui, start_rect, label_txt, text_color, true, false, 8.0).clicked() {
-                    let _ = self.state.start_scan();
+                if start_clicked {
+                    if running {
+                        self.state.stop_scan();
+                    } else {
+                        let _ = self.state.start_scan();
+                    }
                 }
             }
             2 => {
@@ -3863,6 +4001,17 @@ fn draw_world_map(
     }
 }
 
+fn apply_selected_port_presets(session: &mut SessionData) {
+    if session.port_presets.is_empty() {
+        return;
+    }
+    let ports = crate::ports::ports_for_presets(&session.port_presets);
+    match session.scan_mode {
+        ScanInputMode::Ip => session.ports_ip = ports,
+        ScanInputMode::Dns => session.ports_dns = ports,
+    }
+}
+
 fn clamp_map_pan(rect: Rect, zoom: f32, pan: &mut Vec2) {
     let max_x = rect.width() * zoom.max(1.0) * 0.75;
     let max_y = rect.height() * zoom.max(1.0) * 0.75;
@@ -3953,15 +4102,17 @@ impl egui_software_backend::App for NescaApp {
 
                 self.draw_header(ui, origin);
                 self.draw_tabs(ui, origin);
-                self.draw_scan_tabs(ui, origin);
-                ui.painter().line_segment(
-                    [Pos2::new(origin.x + 10.0, origin.y + 214.0), Pos2::new(origin.x + 490.0, origin.y + 214.0)],
-                    Stroke::new(0.6, Color32::WHITE),
-                );
-                self.draw_stats(ui, origin);
-                self.draw_visualizer(ui, origin);
-                self.draw_log_panel(ui, origin);
-                self.draw_bottom_bar(ui, origin);
+                ui.add_enabled_ui(!overlay_open, |ui| {
+                    self.draw_scan_tabs(ui, origin);
+                    ui.painter().line_segment(
+                        [Pos2::new(origin.x + 10.0, origin.y + 214.0), Pos2::new(origin.x + 490.0, origin.y + 214.0)],
+                        Stroke::new(0.6, Color32::WHITE),
+                    );
+                    self.draw_stats(ui, origin);
+                    self.draw_visualizer(ui, origin);
+                    self.draw_log_panel(ui, origin);
+                    self.draw_bottom_bar(ui, origin);
+                });
 
                 let mut open_from_overlay: Option<FoundRecord> = None;
                 if self.state.job_window {
@@ -4119,6 +4270,24 @@ mod map_view_tests {
         let world_after = (anchor - center - pan) / zoom;
         assert!((world_before - world_after).length() < 0.01);
         assert!((zoom - 1.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn service_presets_fill_active_scan_mode_ports() {
+        let mut session = SessionData::default();
+        session.scan_mode = ScanInputMode::Ip;
+        session.port_presets = vec!["cameras".to_string(), "ssh".to_string()];
+        apply_selected_port_presets(&mut session);
+        assert!(session.ports_ip.split(',').any(|p| p == "554"));
+        assert!(session.ports_ip.split(',').any(|p| p == "8000"));
+        assert!(session.ports_ip.split(',').any(|p| p == "22"));
+
+        session.scan_mode = ScanInputMode::Dns;
+        apply_selected_port_presets(&mut session);
+        assert_eq!(session.ports_dns, session.ports_ip);
+        session.port_presets = vec!["all".to_string()];
+        apply_selected_port_presets(&mut session);
+        assert_eq!(session.ports_dns, crate::ports::DEFAULT_PORTS);
     }
 
     #[test]
