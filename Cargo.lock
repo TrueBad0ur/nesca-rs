@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "nesca-rs"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "base64",
  "chrono",

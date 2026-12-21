@@ -514,6 +514,29 @@ fn clip_painter(ui: &egui::Ui, rect: Rect) -> egui::Painter {
     ui.painter().with_clip_rect(rect)
 }
 
+fn overlay_panel_rect(origin: Pos2) -> Rect {
+    rect_at(origin, 2.0, 54.0, 496.0, 718.0)
+}
+
+fn paint_overlay_backdrop(ui: &egui::Ui, origin: Pos2) -> Rect {
+    let rect = overlay_panel_rect(origin);
+    let painter = ui.painter();
+    paint_gradient(
+        painter,
+        rect,
+        Color32::from_rgb(16, 16, 16),
+        Color32::BLACK,
+        24,
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::ZERO,
+        Stroke::new(1.0, Color32::from_rgb(97, 97, 97)),
+        StrokeKind::Inside,
+    );
+    rect
+}
+
 impl NescaApp {
     fn ensure_frame_texture(&mut self, ctx: &egui::Context) {
         if self.last_frame_seq == self.state.frame_seq {
@@ -979,31 +1002,51 @@ impl NescaApp {
         let painter = &painter_owned;
         let session = &mut self.state.session;
 
-        input_field_ui(ui, origin, 30.0, 58.0, 211.0, 16.0, &mut session.tracker_server, 7.5, false);
-        input_field_ui(ui, origin, 250.0, 58.0, 121.0, 16.0, &mut session.tracker_script, 7.5, false);
-        input_field_ui(ui, origin, 379.0, 58.0, 62.0, 16.0, &mut session.tracker_port, 7.5, false);
-        input_field_ui(ui, origin, 30.0, 78.0, 341.0, 14.0, &mut session.personal_key, 7.5, true);
-        let check_rect = rect_at(origin, 379.0, 76.0, 62.0, 16.0);
-        if button(ui, check_rect, "Check key", GREEN, true, false, 6.5).clicked() {
-            // Deferred below to avoid double borrow.
-            let _ = check_rect;
-        }
-        input_field_ui(ui, origin, 30.0, 96.0, 341.0, 14.0, &mut session.proxy_ip, 7.5, false);
-        input_field_ui(ui, origin, 379.0, 96.0, 62.0, 14.0, &mut session.proxy_port, 7.5, false);
-        let _ = text(painter, origin.x + 30.0, origin.y + 118.0, Align2::LEFT_CENTER, "Proxy IP : PORT", 6.5, MUTED);
+        input_field_ui(ui, origin, 30.0, 58.0, 211.0, 16.0, &mut session.tracker_server, 7.5, false)
+            .on_hover_text("Tracker server");
+        input_field_ui(ui, origin, 250.0, 58.0, 121.0, 16.0, &mut session.tracker_script, 7.5, false)
+            .on_hover_text("Tracker script path");
+        input_field_ui(ui, origin, 379.0, 58.0, 62.0, 16.0, &mut session.tracker_port, 7.5, false)
+            .on_hover_text("Tracker port");
+        input_field_ui(ui, origin, 30.0, 78.0, 341.0, 16.0, &mut session.personal_key, 7.5, true)
+            .on_hover_text("Personal tracker key");
+        let check_rect = rect_at(origin, 379.0, 78.0, 62.0, 16.0);
+        let _ = button(ui, check_rect, "Check key", GREEN, true, false, 6.5)
+            .on_hover_text("Validate the personal key format");
+        input_field_ui(ui, origin, 30.0, 98.0, 341.0, 16.0, &mut session.proxy_ip, 7.5, false)
+            .on_hover_text("Proxy IP");
+        input_field_ui(ui, origin, 379.0, 98.0, 62.0, 16.0, &mut session.proxy_port, 7.5, false)
+            .on_hover_text("Proxy port");
 
-        let shuffle_clicked = checkbox_row(ui, origin.x + 30.0, origin.y + 114.0, session.shuffle, "Shuffle ip ranges", "shuffle").clicked();
-        let ping_clicked = checkbox_row(ui, origin.x + 30.0, origin.y + 130.0, session.ping, "Ping hosts", "ping").clicked();
+        let shuffle_clicked = checkbox_row(ui, origin.x + 30.0, origin.y + 122.0, session.shuffle, "Shuffle ip ranges", "shuffle")
+            .on_hover_text("Randomize target order")
+            .clicked();
+        let _ = text(painter, origin.x + 250.0, origin.y + 127.0, Align2::LEFT_CENTER, "Ping timeout:", 7.0, TEXT);
+        input_field_ui(ui, origin, 330.0, 119.0, 51.0, 16.0, &mut session.ping_timeout, 7.5, false)
+            .on_hover_text("Ping timeout in seconds");
+        let _ = text(painter, origin.x + 386.0, origin.y + 127.0, Align2::LEFT_CENTER, "sec", 7.0, MUTED);
+
+        let ping_clicked = checkbox_row(ui, origin.x + 30.0, origin.y + 143.0, session.ping, "Ping hosts", "ping")
+            .on_hover_text("Send ICMP probes before port scanning")
+            .clicked();
+        let _ = text(painter, origin.x + 250.0, origin.y + 148.0, Align2::LEFT_CENTER, "Thread delay:", 7.0, TEXT);
+        input_field_ui(ui, origin, 330.0, 140.0, 51.0, 16.0, &mut session.thread_delay, 7.5, false)
+            .on_hover_text("Delay between targets in milliseconds");
+        let _ = text(painter, origin.x + 386.0, origin.y + 148.0, Align2::LEFT_CENTER, "ms", 7.0, MUTED);
+
         let tracker_clicked = checkbox_row(
             ui,
             origin.x + 30.0,
-            origin.y + 146.0,
+            origin.y + 163.0,
             session.tracker_enabled,
             "Send results to public NescaDatabase",
             "tracker",
         )
+        .on_hover_text("Upload scan summary after completion")
         .clicked();
-        let geo_clicked = checkbox_row(ui, origin.x + 250.0, origin.y + 146.0, session.geo_lookup, "Geo lookup", "geo").clicked();
+        let geo_clicked = checkbox_row(ui, origin.x + 250.0, origin.y + 163.0, session.geo_lookup, "Geo lookup", "geo")
+            .on_hover_text("Resolve IP geolocation")
+            .clicked();
         if shuffle_clicked {
             session.shuffle = !session.shuffle;
         }
@@ -1016,14 +1059,9 @@ impl NescaApp {
         if geo_clicked {
             session.geo_lookup = !session.geo_lookup;
         }
-        input_field_ui(ui, origin, 108.0, 128.0, 51.0, 15.0, &mut session.ping_timeout, 7.5, false);
-        let _ = text(painter, origin.x + 163.0, origin.y + 137.0, Align2::LEFT_CENTER, "sec", 7.5, TEXT);
-        let _ = text(painter, origin.x + 320.0, origin.y + 114.0, Align2::LEFT_CENTER, "Thread delay:", 7.5, TEXT);
-        input_field_ui(ui, origin, 395.0, 112.0, 51.0, 18.0, &mut session.thread_delay, 7.5, false);
-        let _ = text(painter, origin.x + 320.0, origin.y + 132.0, Align2::LEFT_CENTER, "Manual brute:", 7.0, TEXT);
-        input_field_ui(ui, origin, 395.0, 130.0, 51.0, 18.0, &mut session.max_brute_threads, 7.5, false);
-        let _ = text(painter, origin.x + 30.0, origin.y + 168.0, Align2::LEFT_CENTER, "GEO API", 7.0, MUTED);
-        input_field_ui(ui, origin, 70.0, 161.0, 371.0, 14.0, &mut session.geo_api_base, 7.0, false);
+        let _ = text(painter, origin.x + 30.0, origin.y + 190.0, Align2::LEFT_CENTER, "GEO API", 7.0, MUTED);
+        input_field_ui(ui, origin, 80.0, 182.0, 361.0, 16.0, &mut session.geo_api_base, 7.5, false)
+            .on_hover_text("Geo lookup API base URL");
         let _ = session;
 
         if ui
@@ -1414,20 +1452,7 @@ impl NescaApp {
     fn draw_job_overlay(&mut self, ui: &mut egui::Ui, origin: Pos2) -> Option<FoundRecord> {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = rect_at(origin, 2.0, 54.0, 496.0, 718.0);
-        paint_gradient(
-            painter,
-            rect,
-            Color32::from_rgb(16, 16, 16),
-            Color32::BLACK,
-            24,
-        );
-        painter.rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(97, 97, 97)),
-            StrokeKind::Inside,
-        );
+        let rect = paint_overlay_backdrop(ui, origin);
         let _ = text(painter, origin.x + 16.0, origin.y + 70.0, Align2::LEFT_CENTER, "JOBS :: IP RANGE DISTRIBUTION", 8.5, TEXT);
         let close_rect = rect_at(origin, 480.0, 64.0, 14.0, 14.0);
         if button(ui, close_rect, "X", TEXT, true, false, 7.0).clicked() {
@@ -1640,14 +1665,7 @@ impl NescaApp {
     fn draw_map_overlay(&mut self, ui: &mut egui::Ui, origin: Pos2) -> Option<FoundRecord> {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = rect_at(origin, 2.0, 54.0, 496.0, 718.0);
-        paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 24);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(97, 97, 97)),
-            StrokeKind::Inside,
-        );
+        let rect = paint_overlay_backdrop(ui, origin);
         let _ = text(
             painter,
             origin.x + 16.0,
@@ -1806,6 +1824,7 @@ impl NescaApp {
         self.ensure_frame_texture(ui.ctx());
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
+        let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 28.0, 70.0, 444.0, 660.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
         painter.rect_stroke(
@@ -1999,6 +2018,7 @@ impl NescaApp {
     fn draw_ssh_service_window(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
+        let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 30.0, 115.0, 440.0, 470.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
         painter.rect_stroke(
@@ -2204,6 +2224,7 @@ impl NescaApp {
     fn draw_ssh_window(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
+        let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 28.0, 80.0, 444.0, 600.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
@@ -2296,6 +2317,7 @@ impl NescaApp {
     fn draw_telnet_window(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
+        let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 28.0, 90.0, 444.0, 540.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
         painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
@@ -2383,6 +2405,7 @@ impl NescaApp {
             .map(|tex| (tex.id(), tex.size_vec2()));
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
+        let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 18.0, 74.0, 464.0, 680.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 24);
         painter.rect_stroke(
@@ -2713,14 +2736,7 @@ impl NescaApp {
 
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = rect_at(origin, 4.0, 72.0, 492.0, 690.0);
-        paint_gradient(painter, rect, Color32::from_rgb(12, 16, 18), Color32::BLACK, 28);
-        painter.rect_stroke(
-            rect,
-            CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(90, 150, 150)),
-            StrokeKind::Inside,
-        );
+        let rect = paint_overlay_backdrop(ui, origin);
         let _ = text(
             painter,
             rect.min.x + 12.0,
@@ -3152,13 +3168,45 @@ impl NescaApp {
     fn draw_edit_filter(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = rect_at(origin, 70.0, 160.0, 360.0, 370.0);
-        paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(140, 140, 140)), StrokeKind::Inside);
-        let _ = text(painter, rect.min.x + 12.0, rect.min.y + 18.0, Align2::LEFT_CENTER, "EDIT NEGATIVES FILTER (pwd_lists/negatives.txt)", 8.0, TEXT);
-        let text_rect = Rect::from_min_size(Pos2::new(rect.min.x + 12.0, rect.min.y + 34.0), Vec2::new(rect.width() - 24.0, rect.height() - 86.0));
+        let rect = paint_overlay_backdrop(ui, origin);
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 18.0,
+            Align2::LEFT_CENTER,
+            "EDIT NEGATIVES FILTER (pwd_lists/negatives.txt)",
+            8.5,
+            TEXT,
+        );
+        let mut save = false;
+        let mut cancel = false;
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.max.x - 28.0, rect.min.y + 8.0),
+                Vec2::new(16.0, 16.0),
+            ),
+            "X",
+            TEXT,
+            true,
+            false,
+            7.0,
+        )
+        .clicked()
+        {
+            cancel = true;
+        }
+        let text_rect = Rect::from_min_size(
+            Pos2::new(rect.min.x + 14.0, rect.min.y + 40.0),
+            Vec2::new(rect.width() - 28.0, rect.height() - 108.0),
+        );
         painter.rect_filled(text_rect, CornerRadius::ZERO, INPUT_BG);
-        painter.rect_stroke(text_rect, CornerRadius::ZERO, Stroke::new(0.7, Color32::from_rgb(90, 90, 90)), StrokeKind::Inside);
+        painter.rect_stroke(
+            text_rect,
+            CornerRadius::ZERO,
+            Stroke::new(0.7, Color32::from_rgb(90, 90, 90)),
+            StrokeKind::Inside,
+        );
         ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect.shrink(4.0)), |ui| {
             egui::ScrollArea::vertical()
                 .id_salt("nesca_filter_scroll")
@@ -3171,18 +3219,51 @@ impl NescaApp {
                             .text_color(TEXT)
                             .background_color(INPUT_BG)
                             .desired_width(ui.available_width())
-                            .desired_rows(18),
+                            .desired_rows(36),
                     );
                 });
         });
-        let mut save = false;
-        let mut cancel = false;
-        if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 12.0, rect.max.y - 40.0), Vec2::new(80.0, 22.0)), "Save", GREEN, true, false, 8.0).clicked() {
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.min.x + 14.0, rect.max.y - 38.0),
+                Vec2::new(100.0, 24.0),
+            ),
+            "Save",
+            GREEN,
+            true,
+            false,
+            8.0,
+        )
+        .clicked()
+        {
             save = true;
         }
-        if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 100.0, rect.max.y - 40.0), Vec2::new(80.0, 22.0)), "Cancel", TEXT, true, false, 8.0).clicked() {
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.min.x + 122.0, rect.max.y - 38.0),
+                Vec2::new(100.0, 24.0),
+            ),
+            "Cancel",
+            TEXT,
+            true,
+            false,
+            8.0,
+        )
+        .clicked()
+        {
             cancel = true;
         }
+        let _ = text(
+            painter,
+            rect.min.x + 236.0,
+            rect.max.y - 26.0,
+            Align2::LEFT_CENTER,
+            "One entry per line; wheel scrolls the list.",
+            7.0,
+            MUTED,
+        );
         if save {
             let _ = self.state.save_filter();
         }
@@ -3194,39 +3275,57 @@ impl NescaApp {
     fn draw_file_picker(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = rect_at(origin, 80.0, 170.0, 340.0, 330.0);
-        paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(140, 140, 140)), StrokeKind::Inside);
-        let _ = text(painter, rect.min.x + 12.0, rect.min.y + 18.0, Align2::LEFT_CENTER, "IMPORT :: SELECT .TXT TARGET LIST", 8.0, TEXT);
-        let list_top = rect.min.y + 34.0;
+        let rect = paint_overlay_backdrop(ui, origin);
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 18.0,
+            Align2::LEFT_CENTER,
+            "IMPORT :: SELECT .TXT TARGET LIST",
+            8.5,
+            TEXT,
+        );
+        let list_top = rect.min.y + 42.0;
+        let bottom_top = rect.max.y - 98.0;
         let mut chosen: Option<String> = None;
         let p = clip_painter(ui, rect);
         let mut y = list_top;
         let files = self.state.import_files.clone();
         if files.is_empty() {
-            let _ = text(&p, rect.min.x + 14.0, y + 8.0, Align2::LEFT_CENTER, "No .txt files in data directory.", 7.5, MUTED);
+            let _ = text(&p, rect.min.x + 16.0, y + 8.0, Align2::LEFT_CENTER, "No .txt files in data directory.", 7.5, MUTED);
             y += 20.0;
         }
-        for file in files.iter().take(14) {
-            let row = Rect::from_min_size(Pos2::new(rect.min.x + 10.0, y), Vec2::new(rect.width() - 20.0, 15.0));
+        let visible_rows = ((bottom_top - list_top) / 16.0).floor().max(1.0) as usize;
+        for file in files.iter().take(visible_rows) {
+            let row = Rect::from_min_size(Pos2::new(rect.min.x + 12.0, y), Vec2::new(rect.width() - 24.0, 15.0));
             let resp = ui.interact(row, Id::new(("picker_file", file.as_str())), Sense::click());
             if resp.hovered() {
                 painter.rect_filled(row, CornerRadius::ZERO, Color32::from_rgba_unmultiplied(82, 180, 229, 35));
             }
-            let _ = text(&p, row.min.x + 4.0, row.center().y, Align2::LEFT_CENTER, truncated(file, 52), 7.5, TEXT);
+            let _ = text(&p, row.min.x + 4.0, row.center().y, Align2::LEFT_CENTER, truncated(file, 76), 7.5, TEXT);
             if resp.clicked() {
                 chosen = Some(file.clone());
             }
             y += 16.0;
         }
-        let _ = text(painter, rect.min.x + 12.0, rect.max.y - 82.0, Align2::LEFT_CENTER, "Or type a path:", 7.0, MUTED);
-        input_field_ui(ui, origin, rect.min.x - origin.x + 12.0, rect.max.y - origin.y - 72.0, rect.width() - 24.0, 18.0, &mut self.picker_manual_path, 7.5, false);
+        let _ = text(painter, rect.min.x + 14.0, rect.max.y - 86.0, Align2::LEFT_CENTER, "Or type a path:", 7.0, MUTED);
+        input_field_ui(
+            ui,
+            origin,
+            rect.min.x - origin.x + 14.0,
+            rect.max.y - origin.y - 76.0,
+            rect.width() - 28.0,
+            18.0,
+            &mut self.picker_manual_path,
+            7.5,
+            false,
+        );
         let mut open_manual = false;
         let mut cancel = false;
-        if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 12.0, rect.max.y - 44.0), Vec2::new(80.0, 22.0)), "Open", GREEN, true, false, 8.0).clicked() {
+        if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 14.0, rect.max.y - 42.0), Vec2::new(100.0, 24.0)), "Open", GREEN, true, false, 8.0).clicked() {
             open_manual = true;
         }
-        if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 100.0, rect.max.y - 44.0), Vec2::new(80.0, 22.0)), "Cancel", TEXT, true, false, 8.0).clicked() {
+        if button(ui, Rect::from_min_size(Pos2::new(rect.min.x + 122.0, rect.max.y - 42.0), Vec2::new(100.0, 24.0)), "Cancel", TEXT, true, false, 8.0).clicked() {
             cancel = true;
         }
         if open_manual && !self.picker_manual_path.trim().is_empty() {
@@ -3714,33 +3813,64 @@ impl NescaApp {
     fn draw_dataflow_window(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = rect_at(origin, 20.0, 90.0, 460.0, 640.0);
-        paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(97, 97, 97)), StrokeKind::Inside);
-        let _ = text(painter, rect.min.x + 10.0, rect.min.y + 16.0, Align2::LEFT_CENTER, "DATAFLOW :: SEND / RECV", 8.5, TEXT);
-        if button(ui, Rect::from_min_size(Pos2::new(rect.max.x - 28.0, rect.min.y + 6.0), Vec2::new(16.0, 16.0)), "X", TEXT, true, false, 7.0).clicked() {
+        let rect = paint_overlay_backdrop(ui, origin);
+        let _ = text(
+            painter,
+            rect.min.x + 14.0,
+            rect.min.y + 18.0,
+            Align2::LEFT_CENTER,
+            "DATAFLOW :: SEND / RECV",
+            8.5,
+            TEXT,
+        );
+        if button(
+            ui,
+            Rect::from_min_size(
+                Pos2::new(rect.max.x - 28.0, rect.min.y + 8.0),
+                Vec2::new(16.0, 16.0),
+            ),
+            "X",
+            TEXT,
+            true,
+            false,
+            7.0,
+        )
+        .clicked()
+        {
             self.state.toggle_dataflow_window();
         }
-        let send_rect = Rect::from_min_size(Pos2::new(rect.min.x + 8.0, rect.min.y + 32.0), Vec2::new(rect.width() - 16.0, 250.0));
-        let recv_rect = Rect::from_min_size(Pos2::new(rect.min.x + 8.0, rect.min.y + 294.0), Vec2::new(rect.width() - 16.0, rect.height() - 308.0));
+        let pane_h = ((rect.height() - 40.0 - 10.0 - 14.0) / 2.0).max(80.0);
+        let send_rect = Rect::from_min_size(
+            Pos2::new(rect.min.x + 14.0, rect.min.y + 40.0),
+            Vec2::new(rect.width() - 28.0, pane_h),
+        );
+        let recv_rect = Rect::from_min_size(
+            Pos2::new(rect.min.x + 14.0, send_rect.max.y + 10.0),
+            Vec2::new(rect.width() - 28.0, pane_h),
+        );
         for (r, title, content) in [
             (send_rect, ">>> SENT", &self.state.dataflow_send),
             (recv_rect, "<<< RECEIVED", &self.state.dataflow_recv),
         ] {
             painter.rect_filled(r, CornerRadius::ZERO, Color32::BLACK);
-            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(90, 90, 90)), StrokeKind::Inside);
+            painter.rect_stroke(
+                r,
+                CornerRadius::ZERO,
+                Stroke::new(1.0, Color32::from_rgb(90, 90, 90)),
+                StrokeKind::Inside,
+            );
             let p = clip_painter(ui, r);
-            let _ = text(&p, r.min.x + 6.0, r.min.y + 9.0, Align2::LEFT_CENTER, title, 7.0, MUTED);
+            let _ = text(&p, r.min.x + 8.0, r.min.y + 12.0, Align2::LEFT_CENTER, title, 7.2, MUTED);
             if content.is_empty() {
-                let _ = text(&p, r.min.x + 8.0, r.min.y + 26.0, Align2::LEFT_CENTER, "No traffic captured yet.", 7.5, MUTED);
+                let _ = text(&p, r.min.x + 10.0, r.min.y + 30.0, Align2::LEFT_CENTER, "No traffic captured yet.", 7.5, MUTED);
                 continue;
             }
-            let line_h = 10.5;
-            let max_lines = ((r.height() - 22.0) / line_h).max(1.0) as usize;
+            let line_h = 11.5;
+            let max_lines = ((r.height() - 24.0) / line_h).max(1.0) as usize;
             let all_lines: Vec<&str> = content.lines().collect();
             let start = all_lines.len().saturating_sub(max_lines);
             for (i, line) in all_lines[start..].iter().enumerate() {
-                let y = r.min.y + 20.0 + i as f32 * line_h;
+                let y = r.min.y + 24.0 + i as f32 * line_h;
                 let color = if line.starts_with('>') {
                     SKY
                 } else if line.starts_with('<') {
@@ -3748,7 +3878,7 @@ impl NescaApp {
                 } else {
                     TEXT
                 };
-                let _ = text(&p, r.min.x + 6.0, y, Align2::LEFT_CENTER, truncated(line, 90), 6.8, color);
+                let _ = text(&p, r.min.x + 8.0, y, Align2::LEFT_CENTER, truncated(line, 112), 7.2, color);
             }
         }
     }
