@@ -12,6 +12,52 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+fn secure_dir(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(data)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn open_private_append(path: &Path) -> io::Result<fs::File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(file)
+}
+
 const HTML_STYLE: &str = r#"
 <style>
   body { background-color: #141414; color: #d8d8d8; font-family: monospace; font-size: 95%; }
@@ -88,6 +134,7 @@ impl ResultsWriter {
         let dir_name = format!("results_{}_{}", started.format("%d.%m.%Y_%H-%M-%S"), safe);
         let dir = output_root.join(dir_name);
         fs::create_dir_all(&dir)?;
+        secure_dir(&dir)?;
         Ok(Self {
             dir,
             target_label: target_label.to_string(),
@@ -108,7 +155,7 @@ impl ResultsWriter {
         if state.initialized.insert(category) {
             let path = dir.join(category.file_name());
             let header = html_header(category.label(), target);
-            let _ = fs::write(path, header);
+            let _ = write_private(&path, header.as_bytes());
         }
     }
 
@@ -188,11 +235,11 @@ impl ResultsWriter {
         Self::ensure_header_locked(&self.dir, &mut state, record.category, &self.target_label);
         let row = Self::render_row(record);
         let html_path = self.dir.join(record.category.file_name());
-        let mut file = OpenOptions::new().create(true).append(true).open(html_path)?;
+        let mut file = open_private_append(&html_path)?;
         file.write_all(row.as_bytes())?;
 
         let json_path = self.dir.join("results.jsonl");
-        let mut json_file = OpenOptions::new().create(true).append(true).open(json_path)?;
+        let mut json_file = open_private_append(&json_path)?;
         serde_json::to_writer(&mut json_file, record)
             .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
         json_file.write_all(b"\n")?;
@@ -207,7 +254,9 @@ impl ResultsWriter {
             "elapsed_secs": summary.elapsed_secs,
             "stats": summary.stats,
         });
-        fs::write(path, serde_json::to_vec_pretty(&value).unwrap())
+        let data = serde_json::to_vec_pretty(&value)
+            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        write_private(&path, &data)
     }
 }
 
@@ -292,6 +341,21 @@ mod tests {
         };
         writer.write_summary(&summary).unwrap();
         assert!(writer.dir().join("summary.json").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn result_artifacts_use_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let writer = ResultsWriter::create(dir.path(), "127.0.0.1", Local::now()).unwrap();
+        writer.record(&sample_record(Category::Camera)).unwrap();
+        let dir_mode = fs::metadata(writer.dir()).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        for name in ["camera.html", "results.jsonl"] {
+            let mode = fs::metadata(writer.dir().join(name)).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{name}");
+        }
     }
 
     #[test]

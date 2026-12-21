@@ -97,6 +97,10 @@ impl SessionData {
 
     pub fn load(data_dir: &Path) -> Option<Self> {
         let path = Self::restore_path(data_dir);
+        let metadata = std::fs::metadata(&path).ok()?;
+        if metadata.len() > 512 * 1024 {
+            return None;
+        }
         let text = std::fs::read_to_string(path).ok()?;
         serde_json::from_str(&text).ok()
     }
@@ -109,7 +113,7 @@ impl SessionData {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         let _ = std::fs::remove_file(&tmp);
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -161,6 +165,13 @@ mod tests {
                 & 0o777;
             assert_eq!(mode, 0o600);
         }
+    }
+
+    #[test]
+    fn rejects_oversized_restore_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(SessionData::restore_path(dir.path()), vec![b' '; 600 * 1024]).unwrap();
+        assert!(SessionData::load(dir.path()).is_none());
     }
 
     #[test]

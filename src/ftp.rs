@@ -4,7 +4,7 @@
 use crate::net;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn read_bounded_ftp_line(
     reader: &mut BufReader<TcpStream>,

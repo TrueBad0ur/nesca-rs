@@ -444,7 +444,7 @@ fn button(
     painter.rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(0.7, border),
+        Stroke::new(0.7_f32, border),
         StrokeKind::Inside,
     );
     painter.text(
@@ -497,7 +497,7 @@ fn checkbox_row(ui: &egui::Ui, x: f32, y: f32, checked: bool, label: &str, id_sa
     painter.rect_stroke(
         box_rect,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_rgb(49, 49, 49)),
+        Stroke::new(1.0_f32, Color32::from_rgb(49, 49, 49)),
         StrokeKind::Inside,
     );
     if checked {
@@ -538,7 +538,7 @@ fn paint_overlay_backdrop(ui: &egui::Ui, origin: Pos2) -> Rect {
     painter.rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::from_rgb(97, 97, 97)),
+        Stroke::new(1.0_f32, Color32::from_rgb(97, 97, 97)),
         StrokeKind::Inside,
     );
     rect
@@ -563,7 +563,7 @@ impl NescaApp {
     fn draw_header(&mut self, ui: &mut egui::Ui, origin: Pos2) {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let header_rect = Rect::from_min_size(origin, Vec2::new(WIN_W, 30.0));
+        let _header_rect = Rect::from_min_size(origin, Vec2::new(WIN_W, 30.0));
         let drag = ui
             .interact(
                 Rect::from_min_size(Pos2::new(origin.x + 34.0, origin.y), Vec2::new(360.0, 28.0)),
@@ -699,7 +699,7 @@ impl NescaApp {
             painter.rect_stroke(
                 rect,
                 CornerRadius::ZERO,
-                Stroke::new(0.5, Color32::from_rgb(49, 49, 49)),
+                Stroke::new(0.5_f32, Color32::from_rgb(49, 49, 49)),
                 StrokeKind::Inside,
             );
             if resp.clicked() {
@@ -729,7 +729,7 @@ impl NescaApp {
             status_rect,
             CornerRadius::ZERO,
             Stroke::new(
-                1.0,
+                1.0_f32,
                 if status.hovered() {
                     TEXT
                 } else {
@@ -816,7 +816,7 @@ impl NescaApp {
         // Divider line under header.
         painter.line_segment(
             [Pos2::new(origin.x + 10.0, origin.y + 30.0), Pos2::new(origin.x + 490.0, origin.y + 30.0)],
-            Stroke::new(0.6, Color32::from_rgb(120, 120, 120)),
+            Stroke::new(0.6_f32, Color32::from_rgb(120, 120, 120)),
         );
 
         // Top-right mode buttons.
@@ -856,7 +856,7 @@ impl NescaApp {
         painter.rect_stroke(
             box_rect,
             CornerRadius::ZERO,
-            Stroke::new(0.6, Color32::from_rgb(129, 129, 129)),
+            Stroke::new(0.6_f32, Color32::from_rgb(129, 129, 129)),
             StrokeKind::Inside,
         );
         let tab = self.state.session.tab;
@@ -1317,7 +1317,7 @@ impl NescaApp {
             painter.circle_stroke(
                 gauge_center,
                 radius,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(82, 180, 229, 40 + color.a())),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(82, 180, 229, 40 + color.a())),
             );
         }
         for (label, value) in rows {
@@ -1387,7 +1387,7 @@ impl NescaApp {
         painter.rect_stroke(
             graph_rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::WHITE),
+            Stroke::new(1.0_f32, Color32::WHITE),
             StrokeKind::Inside,
         );
         // Grid.
@@ -1396,14 +1396,14 @@ impl NescaApp {
             let x = graph_rect.min.x + i as f32 * graph_rect.width() / 10.0;
             grid_painter.line_segment(
                 [Pos2::new(x, graph_rect.min.y), Pos2::new(x, graph_rect.max.y)],
-                Stroke::new(0.4, Color32::from_rgb(32, 32, 32)),
+                Stroke::new(0.4_f32, Color32::from_rgb(32, 32, 32)),
             );
         }
         for i in 1..5 {
             let y = graph_rect.min.y + i as f32 * graph_rect.height() / 5.0;
             grid_painter.line_segment(
                 [Pos2::new(graph_rect.min.x, y), Pos2::new(graph_rect.max.x, y)],
-                Stroke::new(0.4, Color32::from_rgb(32, 32, 32)),
+                Stroke::new(0.4_f32, Color32::from_rgb(32, 32, 32)),
             );
         }
         match self.state.visual_mode {
@@ -1455,7 +1455,7 @@ impl NescaApp {
         painter.rect_stroke(
             rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::WHITE),
+            Stroke::new(1.0_f32, Color32::WHITE),
             StrokeKind::Inside,
         );
         let mut open_record: Option<FoundRecord> = None;
@@ -1593,7 +1593,7 @@ impl NescaApp {
         painter.rect_stroke(
             grid_rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::WHITE),
+            Stroke::new(1.0_f32, Color32::WHITE),
             StrokeKind::Inside,
         );
         let cells = 20;
@@ -1622,7 +1622,7 @@ impl NescaApp {
     fn draw_job_overlay(&mut self, ui: &mut egui::Ui, origin: Pos2) -> Option<FoundRecord> {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = paint_overlay_backdrop(ui, origin);
+        let _rect = paint_overlay_backdrop(ui, origin);
         let _ = text(painter, origin.x + 16.0, origin.y + 70.0, Align2::LEFT_CENTER, "JOBS :: IP RANGE DISTRIBUTION", 8.5, TEXT);
         let close_rect = rect_at(origin, 480.0, 64.0, 14.0, 14.0);
         if button(ui, close_rect, "X", TEXT, true, false, 7.0).clicked() {
@@ -1632,7 +1632,7 @@ impl NescaApp {
         // Progress visual.
         let bar = rect_at(origin, 12.0, 86.0, 476.0, 36.0);
         painter.rect_filled(bar, CornerRadius::ZERO, Color32::from_rgb(20, 20, 20));
-        painter.rect_stroke(bar, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
+        painter.rect_stroke(bar, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
         let total = self.state.stats.total_targets.max(1);
         let mut cumulative = 0u64;
         for job in &self.state.jobs {
@@ -1752,7 +1752,7 @@ impl NescaApp {
         painter.rect_stroke(
             rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::WHITE),
+            Stroke::new(1.0_f32, Color32::WHITE),
             StrokeKind::Inside,
         );
         let p = clip_painter(ui, rect);
@@ -1768,7 +1768,7 @@ impl NescaApp {
         let list_top = y + 10.0;
         painter.line_segment(
             [Pos2::new(rect.min.x + 4.0, list_top - 4.0), Pos2::new(rect.max.x - 4.0, list_top - 4.0)],
-            Stroke::new(0.5, Color32::from_rgb(80, 80, 80)),
+            Stroke::new(0.5_f32, Color32::from_rgb(80, 80, 80)),
         );
         let visible_rows = ((rect.max.y - list_top - 4.0) / line_h).floor().max(0.0) as usize;
         // Mouse wheel scrolling.
@@ -1835,7 +1835,7 @@ impl NescaApp {
     fn draw_map_overlay(&mut self, ui: &mut egui::Ui, origin: Pos2) -> Option<FoundRecord> {
         let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
-        let rect = paint_overlay_backdrop(ui, origin);
+        let _rect = paint_overlay_backdrop(ui, origin);
         let _ = text(
             painter,
             origin.x + 16.0,
@@ -2093,11 +2093,11 @@ impl NescaApp {
         painter.rect_stroke(
             rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(120, 120, 120)),
+            Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 120)),
             StrokeKind::Inside,
         );
-        let (mut play, mut stop, mut copy, mut close, mut selected_url, mut clicked_candidate) =
-            (false, false, false, false, None::<String>, None::<String>);
+        let (mut play, mut stop, mut copy, mut close, mut clicked_candidate) =
+            (false, false, false, false, None::<String>);
         {
             let Some(view) = &mut self.state.camera_window else {
                 return;
@@ -2136,7 +2136,7 @@ impl NescaApp {
             // Video canvas.
             let video_rect = rect_at(origin, 40.0, 116.0, 420.0, 236.0);
             painter.rect_filled(video_rect, CornerRadius::ZERO, Color32::BLACK);
-            painter.rect_stroke(video_rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+            painter.rect_stroke(video_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::WHITE), StrokeKind::Inside);
             if let Some(texture) = &self.frame_texture {
                 let size = texture.size_vec2();
                 let scale = (video_rect.width() / size.x).min(video_rect.height() / size.y);
@@ -2156,6 +2156,10 @@ impl NescaApp {
                     "NO SIGNAL".to_string()
                 };
                 let _ = text(painter, video_rect.center().x, video_rect.center().y, Align2::CENTER_CENTER, truncated(&msg, 54), 9.0, Color32::from_rgb(150, 150, 150));
+                if let Some(err) = &self.state.player_error {
+                    ui.interact(video_rect, Id::new("camera_video_canvas"), Sense::hover())
+                        .on_hover_text(err.clone());
+                }
             }
             // Controls.
             if button(ui, rect_at(origin, 40.0, 358.0, 86.0, 20.0), "Play stream", GREEN, true, self.state.player.is_some(), 7.5).clicked() {
@@ -2186,19 +2190,22 @@ impl NescaApp {
                 let _ = text(painter, origin.x + 340.0, origin.y + 368.0, Align2::LEFT_CENTER, "probing streams...", 7.0, YELLOW);
             }
             if let Some(msg) = &view.message {
-                let _ = text(painter, origin.x + 40.0, origin.y + 388.0, Align2::LEFT_CENTER, truncated(msg, 80), 7.0, YELLOW);
+                let msg_rect = text(painter, origin.x + 40.0, origin.y + 388.0, Align2::LEFT_CENTER, truncated(msg, 80), 7.0, YELLOW);
+                ui.interact(msg_rect.expand(6.0), Id::new("camera_message"), Sense::hover())
+                    .on_hover_text(msg.as_str());
             }
             if let Some(url) = &view.selected_stream {
-                let _ = text(painter, origin.x + 40.0, origin.y + 401.0, Align2::LEFT_CENTER, truncated(&format!("Selected: {url}"), 86), 7.0, SKY);
+                let url_rect = text(painter, origin.x + 40.0, origin.y + 401.0, Align2::LEFT_CENTER, truncated(&format!("Selected: {url}"), 86), 7.0, SKY);
+                ui.interact(url_rect.expand(6.0), Id::new("camera_selected_url"), Sense::hover())
+                    .on_hover_text(url.as_str());
             }
             // Candidate list.
             let list_rect = rect_at(origin, 40.0, 410.0, 420.0, 308.0);
             painter.rect_filled(list_rect, CornerRadius::ZERO, PANEL_BG);
-            painter.rect_stroke(list_rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+            painter.rect_stroke(list_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::WHITE), StrokeKind::Inside);
             let _ = text(painter, list_rect.min.x + 6.0, list_rect.min.y + 9.0, Align2::LEFT_CENTER, "STREAM CANDIDATES", 7.0, MUTED);
             let p = clip_painter(ui, list_rect);
             let mut y = list_rect.min.y + 24.0;
-            let mut row_rects: Vec<(Rect, String)> = Vec::new();
             for candidate in &view.candidates {
                 if y > list_rect.max.y - 8.0 {
                     break;
@@ -2207,15 +2214,28 @@ impl NescaApp {
                     .probe_rows
                     .iter()
                     .find(|r| r.url == candidate.url);
-                let status = match probe {
-                    Some(row) if row.error.is_none() => match row.status {
-                        Some(200) => format!("200 {}", row.codec.clone().unwrap_or_default()),
-                        Some(code) => format!("{code}"),
-                        None => "?".to_string(),
-                    },
-                    Some(row) => format!("ERR {}", truncated(row.error.as_deref().unwrap_or(""), 14)),
-                    None if view.probing && candidate.url.starts_with("rtsp://") => "..." .to_string(),
-                    None => "-".to_string(),
+                let (status, status_full) = match probe {
+                    Some(row) if row.error.is_none() => {
+                        let codec = row.codec.clone().unwrap_or_default();
+                        let short = match row.status {
+                            Some(200) => format!("200 {codec}"),
+                            Some(code) => format!("{code}"),
+                            None => "?".to_string(),
+                        };
+                        (short, format!("RTSP status {} {}", row.status.unwrap_or(0), codec))
+                    }
+                    Some(row) => (
+                        "ERR".to_string(),
+                        format!("RTSP probe error: {}", row.error.as_deref().unwrap_or("unknown error")),
+                    ),
+                    None if view.probing && candidate.url.starts_with("rtsp://") => {
+                        ("...".to_string(), "probing RTSP candidate...".to_string())
+                    }
+                    None if candidate.url.starts_with("http://") || candidate.url.starts_with("https://") => (
+                        "-".to_string(),
+                        "HTTP candidate (Play stream opens it natively)".to_string(),
+                    ),
+                    None => ("-".to_string(), "not probed".to_string()),
                 };
                 let is_selected = view.selected_stream.as_deref() == Some(candidate.url.as_str());
                 let row_rect = Rect::from_min_size(
@@ -2250,19 +2270,23 @@ impl NescaApp {
                     7.0,
                     color,
                 );
-                row_rects.push((row_rect, candidate.url.clone()));
+                let tooltip = format!("{}\n{}\n{}", candidate.label, candidate.url, status_full);
+                let row_resp = ui
+                    .interact(
+                        row_rect,
+                        Id::new(("camera_candidate", candidate.url.as_str())),
+                        Sense::click(),
+                    )
+                    .on_hover_text(tooltip)
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if row_resp.clicked() {
+                    clicked_candidate = Some(candidate.url.clone());
+                }
                 y += 16.0;
             }
             if view.candidates.is_empty() {
                 let _ = text(&p, list_rect.min.x + 8.0, list_rect.min.y + 32.0, Align2::LEFT_CENTER, "No candidate URLs.", 7.5, MUTED);
             }
-            let pointer = ui.ctx().input(|i| i.pointer.interact_pos().filter(|_| i.pointer.primary_clicked()));
-            if let Some(pos) = pointer {
-                if let Some((_, url)) = row_rects.iter().rev().find(|(r, _)| r.contains(pos)) {
-                    clicked_candidate = Some(url.clone());
-                }
-            }
-            selected_url = view.selected_stream.clone();
         }
         if let Some(url) = clicked_candidate {
             if let Some(view) = &mut self.state.camera_window {
@@ -2276,7 +2300,12 @@ impl NescaApp {
             self.state.stop_player();
         }
         if copy {
-            if let Some(url) = selected_url {
+            if let Some(url) = self
+                .state
+                .camera_window
+                .as_ref()
+                .and_then(|view| view.selected_stream.clone())
+            {
                 ui.ctx().copy_text(url.clone());
                 self.state.log(LogLevel::Notify, format!("Stream URL copied: {url}"));
             }
@@ -2295,7 +2324,7 @@ impl NescaApp {
         painter.rect_stroke(
             rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(140, 140, 140)),
+            Stroke::new(1.0_f32, Color32::from_rgb(140, 140, 140)),
             StrokeKind::Inside,
         );
         let mut brute = false;
@@ -2342,7 +2371,7 @@ impl NescaApp {
             painter.rect_stroke(
                 banner_rect,
                 CornerRadius::ZERO,
-                Stroke::new(0.7, Color32::from_rgb(100, 100, 100)),
+                Stroke::new(0.7_f32, Color32::from_rgb(100, 100, 100)),
                 StrokeKind::Inside,
             );
             let bp = clip_painter(ui, banner_rect);
@@ -2498,7 +2527,7 @@ impl NescaApp {
         let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 28.0, 80.0, 444.0, 600.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
         let (mut run, mut close, mut command) = (false, false, None::<String>);
         {
             let Some(view) = &mut self.state.ssh_window else {
@@ -2525,7 +2554,7 @@ impl NescaApp {
             }
             let out_rect = rect_at(origin, 40.0, 112.0, 420.0, 392.0);
             painter.rect_filled(out_rect, CornerRadius::ZERO, Color32::BLACK);
-            painter.rect_stroke(out_rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+            painter.rect_stroke(out_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::WHITE), StrokeKind::Inside);
             let p = clip_painter(ui, out_rect);
             let line_h = 12.0;
             let max_lines = ((out_rect.height() - 10.0) / line_h) as usize;
@@ -2591,7 +2620,7 @@ impl NescaApp {
         let _ = paint_overlay_backdrop(ui, origin);
         let rect = rect_at(origin, 28.0, 90.0, 444.0, 540.0);
         paint_gradient(painter, rect, Color32::from_rgb(16, 16, 16), Color32::BLACK, 20);
-        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
+        painter.rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 120)), StrokeKind::Inside);
         let (mut send, mut close, mut line) = (false, false, None::<String>);
         {
             let Some(view) = &mut self.state.telnet_window else {
@@ -2615,7 +2644,7 @@ impl NescaApp {
             }
             let out_rect = rect_at(origin, 40.0, 122.0, 420.0, 410.0);
             painter.rect_filled(out_rect, CornerRadius::ZERO, Color32::BLACK);
-            painter.rect_stroke(out_rect, CornerRadius::ZERO, Stroke::new(1.0, Color32::WHITE), StrokeKind::Inside);
+            painter.rect_stroke(out_rect, CornerRadius::ZERO, Stroke::new(1.0_f32, Color32::WHITE), StrokeKind::Inside);
             let p = clip_painter(ui, out_rect);
             let line_h = 12.0;
             let max_lines = ((out_rect.height() - 10.0) / line_h) as usize;
@@ -2682,7 +2711,7 @@ impl NescaApp {
         painter.rect_stroke(
             rect,
             CornerRadius::ZERO,
-            Stroke::new(1.0, Color32::from_rgb(120, 120, 120)),
+            Stroke::new(1.0_f32, Color32::from_rgb(120, 120, 120)),
             StrokeKind::Inside,
         );
         let (mut up, mut refresh, mut open, mut download, mut close, mut connect) =
@@ -2790,7 +2819,7 @@ impl NescaApp {
             painter.rect_stroke(
                 list_rect,
                 CornerRadius::ZERO,
-                Stroke::new(1.0, Color32::WHITE),
+                Stroke::new(1.0_f32, Color32::WHITE),
                 StrokeKind::Inside,
             );
             let p = clip_painter(ui, list_rect);
@@ -2887,7 +2916,7 @@ impl NescaApp {
             painter.rect_stroke(
                 preview_rect,
                 CornerRadius::ZERO,
-                Stroke::new(1.0, Color32::WHITE),
+                Stroke::new(1.0_f32, Color32::WHITE),
                 StrokeKind::Inside,
             );
             let pp = clip_painter(ui, preview_rect);
@@ -3092,7 +3121,7 @@ impl NescaApp {
             painter.rect_stroke(
                 canvas_rect,
                 CornerRadius::ZERO,
-                Stroke::new(1.0, Color32::from_rgb(60, 110, 110)),
+                Stroke::new(1.0_f32, Color32::from_rgb(60, 110, 110)),
                 StrokeKind::Inside,
             );
             let cp = clip_painter(ui, canvas_rect);
@@ -3162,7 +3191,7 @@ impl NescaApp {
                     cp.circle_stroke(
                         root_screen,
                         r,
-                        Stroke::new(0.45, Color32::from_rgba_unmultiplied(0, 160, 150, 28)),
+                        Stroke::new(0.45_f32, Color32::from_rgba_unmultiplied(0, 160, 150, 28)),
                     );
                 }
             }
@@ -3174,7 +3203,7 @@ impl NescaApp {
                 );
                 cp.line_segment(
                     [root_screen, end],
-                    Stroke::new(0.35, Color32::from_rgba_unmultiplied(0, 130, 130, 18)),
+                    Stroke::new(0.35_f32, Color32::from_rgba_unmultiplied(0, 130, 130, 18)),
                 );
             }
             // Subtle pulse ring crawling outward from the root.
@@ -3182,7 +3211,7 @@ impl NescaApp {
             cp.circle_stroke(
                 root_screen,
                 pulse,
-                Stroke::new(1.0, Color32::from_rgba_unmultiplied(0, 255, 200, ((1.0 - pulse / (130.0 * zoom).max(1.0)) * 55.0) as u8)),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 255, 200, ((1.0 - pulse / (130.0 * zoom).max(1.0)) * 55.0) as u8)),
             );
 
             let project = |node: &netmap::GraphNode| -> Pos2 {
@@ -3279,10 +3308,10 @@ impl NescaApp {
                 cp.circle_stroke(
                     sp,
                     r,
-                    Stroke::new(if active { 1.6 } else { 0.8 }, if active { Color32::WHITE } else { Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 150) }),
+                    Stroke::new(if active { 1.6 } else { 0.8_f32 }, if active { Color32::WHITE } else { Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 150) }),
                 );
                 if active {
-                    cp.circle_stroke(sp, r + 3.0, Stroke::new(0.8, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 180)));
+                    cp.circle_stroke(sp, r + 3.0, Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 180)));
                 }
                 if self.net_labels || active || node.kind == GraphNodeKind::Internet {
                     let label = truncated(&node.label, if active { 36 } else { 26 });
@@ -3301,7 +3330,7 @@ impl NescaApp {
             // Hover ring for pointer target.
             if let Some(h) = hovered {
                 let sp = project(&graph.nodes[h]);
-                cp.circle_stroke(sp, 12.0, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 160)));
+                cp.circle_stroke(sp, 12.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 160)));
             }
 
             // Info / legend panel.
@@ -3310,7 +3339,7 @@ impl NescaApp {
             painter.rect_stroke(
                 info_rect,
                 CornerRadius::ZERO,
-                Stroke::new(1.0, Color32::from_rgb(50, 100, 100)),
+                Stroke::new(1.0_f32, Color32::from_rgb(50, 100, 100)),
                 StrokeKind::Inside,
             );
             if let Some(sel) = selected {
@@ -3526,7 +3555,7 @@ impl NescaApp {
         painter.rect_stroke(
             text_rect,
             CornerRadius::ZERO,
-            Stroke::new(0.7, Color32::from_rgb(90, 90, 90)),
+            Stroke::new(0.7_f32, Color32::from_rgb(90, 90, 90)),
             StrokeKind::Inside,
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect.shrink(4.0)), |ui| {
@@ -3732,7 +3761,7 @@ fn series_points(
 
 fn draw_polyline(painter: &egui::Painter, points: &[Pos2], color: Color32) {
     for pair in points.windows(2) {
-        painter.line_segment([pair[0], pair[1]], Stroke::new(1.2, color));
+        painter.line_segment([pair[0], pair[1]], Stroke::new(1.2_f32, color));
     }
 }
 
@@ -3749,7 +3778,7 @@ fn draw_me2_graph(painter: &egui::Painter, graph: Rect, history: &crate::model::
     let center_x = graph.center().x;
     painter.line_segment(
         [Pos2::new(center_x, graph.min.y), Pos2::new(center_x, graph.max.y)],
-        Stroke::new(0.5, Color32::from_rgba_unmultiplied(255, 0, 0, 120)),
+        Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(255, 0, 0, 120)),
     );
 }
 
@@ -3781,7 +3810,7 @@ fn draw_qos_graph(painter: &egui::Painter, graph: Rect, history: &crate::model::
             let h = (v / max_val).clamp(0.0, 1.0) * (graph.height() - 6.0);
             painter.line_segment(
                 [Pos2::new(x, graph.max.y - 2.0), Pos2::new(x, graph.max.y - 2.0 - h)],
-                Stroke::new(1.4, color),
+                Stroke::new(1.4_f32, color),
             );
         }
     }
@@ -3817,7 +3846,7 @@ fn draw_pie_graph(painter: &egui::Painter, graph: Rect, stats: &ScanStats) {
     let radius = (graph.height() * 0.42).min(42.0);
     let center = graph.center();
     if total == 0 {
-        painter.circle_stroke(center, radius, Stroke::new(1.0, Color32::from_rgb(70, 70, 70)));
+        painter.circle_stroke(center, radius, Stroke::new(1.0_f32, Color32::from_rgb(70, 70, 70)));
         text(painter, center.x, center.y, Align2::CENTER_CENTER, "0", 9.0, MUTED);
         return;
     }
@@ -3864,7 +3893,7 @@ fn draw_world_map(
     painter.rect_stroke(
         rect,
         CornerRadius::ZERO,
-        Stroke::new(1.0, Color32::WHITE),
+        Stroke::new(1.0_f32, Color32::WHITE),
         StrokeKind::Inside,
     );
     let p = clip_painter(ui, rect);
@@ -3923,14 +3952,14 @@ fn draw_world_map(
         let x = rect.min.x + i as f32 * rect.width() / 6.0;
         p.line_segment(
             [Pos2::new(x, rect.min.y), Pos2::new(x, rect.max.y)],
-            Stroke::new(0.3, Color32::from_rgb(22, 32, 32)),
+            Stroke::new(0.3_f32, Color32::from_rgb(22, 32, 32)),
         );
     }
     for i in 1..3 {
         let y = rect.min.y + i as f32 * rect.height() / 3.0;
         p.line_segment(
             [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
-            Stroke::new(0.3, Color32::from_rgb(22, 32, 32)),
+            Stroke::new(0.3_f32, Color32::from_rgb(22, 32, 32)),
         );
     }
     let map = analytics::world_map();
@@ -3978,11 +4007,11 @@ fn draw_world_map(
                 }
             }
             let stroke = if is_selected {
-                Stroke::new(1.2, Color32::WHITE)
+                Stroke::new(1.2_f32, Color32::WHITE)
             } else if count > 0 {
-                Stroke::new(0.6, Color32::from_rgb(255, 140, 60))
+                Stroke::new(0.6_f32, Color32::from_rgb(255, 140, 60))
             } else {
-                Stroke::new(0.4, border_color)
+                Stroke::new(0.4_f32, border_color)
             };
             let mut prev: Option<Pos2> = None;
             for &(lon, lat) in polygon {
@@ -4127,7 +4156,7 @@ impl egui_software_backend::App for NescaApp {
                 ui.painter().rect_stroke(
                     win_rect,
                     CornerRadius::ZERO,
-                    Stroke::new(1.0, Color32::from_rgb(82, 82, 82)),
+                    Stroke::new(1.0_f32, Color32::from_rgb(82, 82, 82)),
                     StrokeKind::Inside,
                 );
 
@@ -4137,7 +4166,7 @@ impl egui_software_backend::App for NescaApp {
                     self.draw_scan_tabs(ui, origin);
                     ui.painter().line_segment(
                         [Pos2::new(origin.x + 10.0, origin.y + 214.0), Pos2::new(origin.x + 490.0, origin.y + 214.0)],
-                        Stroke::new(0.6, Color32::WHITE),
+                        Stroke::new(0.6_f32, Color32::WHITE),
                     );
                     self.draw_stats(ui, origin);
                     self.draw_visualizer(ui, origin);
@@ -4257,7 +4286,7 @@ impl NescaApp {
             painter.rect_stroke(
                 r,
                 CornerRadius::ZERO,
-                Stroke::new(1.0, Color32::from_rgb(90, 90, 90)),
+                Stroke::new(1.0_f32, Color32::from_rgb(90, 90, 90)),
                 StrokeKind::Inside,
             );
             let p = clip_painter(ui, r);

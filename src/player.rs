@@ -29,16 +29,6 @@ pub enum PlayerEvent {
     Ended,
 }
 
-pub fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-}
-
 /// Builds ffmpeg arguments for low-latency RTSP/HTTP MJPEG -> MJPEG on stdout.
 pub fn ffmpeg_args(url: &str) -> Vec<String> {
     let mut args = vec![
@@ -158,7 +148,7 @@ fn parse_http_url(url: &str) -> Option<HttpUrlParts> {
             _ => (hostport.to_string(), default_port),
         }
     };
-    if host.is_empty() {
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;
     }
     let authorization = auth_part.map(|auth| {
@@ -233,6 +223,7 @@ fn read_snapshot_frame(
 ) -> Result<RgbaFrame, String> {
     let mut extractor = MjpegExtractor::new();
     let mut buf = [0u8; 4096];
+    let mut total = 0usize;
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err("stopped".to_string());
@@ -240,6 +231,10 @@ fn read_snapshot_frame(
         match stream.read(&mut buf) {
             Ok(0) => return Err("HTTP snapshot ended without JPEG data".to_string()),
             Ok(n) => {
+                total += n;
+                if total > 16 * 1024 * 1024 {
+                    return Err("HTTP snapshot exceeds 16 MiB limit".to_string());
+                }
                 if let Some(frame) = extractor.push(&buf[..n]).into_iter().next() {
                     return decode_jpeg_frame(&frame);
                 }

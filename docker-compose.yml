@@ -1,11 +1,12 @@
 # Local desktop launch with persistent volumes for lists/results.
-# Default target is runtime-camera (full feature set, includes ffmpeg).
-# Use NESCA_DOCKER_TARGET=runtime for the 92MB minimal image (no embedded ffmpeg).
+# Default target is the minimal scratch runtime (~92MB); HTTP(S) MJPEG cameras
+# play natively without ffmpeg. Use runtime-camera when RTSP camera playback
+# with ffmpeg is needed inside the container.
 # Usage:
 #   mkdir -p data results
 #   docker compose build
 #   docker compose run --rm nesca-rs
-# Camera playback inside the container (larger image with ffmpeg):
+# RTSP playback inside the container (larger image with ffmpeg):
 #   NESCA_DOCKER_TARGET=runtime-camera docker compose build
 #   NESCA_DOCKER_TARGET=runtime-camera docker compose run --rm nesca-rs
 # First build the binary locally (./scripts/build-image.sh) so dist/nesca-rs exists.
@@ -15,7 +16,7 @@ services:
   nesca-rs:
     build:
       context: .
-      target: ${NESCA_DOCKER_TARGET:-runtime-camera}
+      target: ${NESCA_DOCKER_TARGET:-runtime}
     image: nesca-rs:local
     environment:
       DISPLAY: "${DISPLAY:-:0}"

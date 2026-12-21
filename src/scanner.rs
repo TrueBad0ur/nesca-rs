@@ -1819,11 +1819,6 @@ fn truncate_lossy(bytes: &[u8], max: usize) -> String {
     text
 }
 
-/// Convenience for tests/UI: parses "a.b.c.d-e.f.g.h" style targets without scanning.
-pub fn preview_ranges(config: &ScanConfig) -> Result<TargetInfo, String> {
-    inspect_targets(config)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

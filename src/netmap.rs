@@ -7,7 +7,7 @@ use crate::fingerprint::Category;
 use crate::ip::{format_ip, IpVersion};
 use crate::model::{FoundRecord, JobContract, ScanStats};
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphNodeKind {
@@ -471,9 +471,6 @@ impl NetworkGraph {
         self.nodes.iter().find(|n| n.id == id)
     }
 
-    pub fn node_mut(&mut self, id: &str) -> Option<&mut GraphNode> {
-        self.nodes.iter_mut().find(|n| n.id == id)
-    }
 }
 
 #[cfg(test)]

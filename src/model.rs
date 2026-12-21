@@ -50,16 +50,6 @@ impl LogLine {
         }
     }
 
-    pub fn with_time(level: LogLevel, time: &str, text: impl Into<String>) -> Self {
-        Self {
-            time: time.to_string(),
-            level,
-            text: text.into(),
-            category: None,
-            record: None,
-        }
-    }
-
     pub fn with_category(mut self, category: Category) -> Self {
         self.category = Some(category);
         self

@@ -229,12 +229,6 @@ pub fn parse_import_text(text: &str) -> Result<Vec<IpRange>, String> {
     Ok(ranges)
 }
 
-pub fn parse_import_file(path: &std::path::Path) -> Result<Vec<IpRange>, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("[IP Loader] Cannot open IP list {}: {e}", path.display()))?;
-    parse_import_text(&text)
-}
-
 /// An entry in an Import list: an IP range/CIDR or a DNS hostname.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportEntry {

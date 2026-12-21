@@ -156,10 +156,6 @@ impl GeoResolver {
         }
     }
 
-    pub fn has_database(&self) -> bool {
-        self.db.is_some()
-    }
-
     pub fn lookup_mmdb_value(value: &serde_json::Value) -> Option<GeoInfo> {
         let country = value.get("country").or_else(|| value.get("registered_country"));
         let country = country?;

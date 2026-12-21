@@ -95,11 +95,14 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
 - **Camera discovery and viewing**: vendor-aware RTSP/snapshot URL candidates
   (Hikvision, Dahua, Axis, Sony, D-Link, routers, generic ONVIF paths), HTTP
   Basic/Digest and port-554 RTSP Basic/Digest credential brute force, parallel
-  RTSP `DESCRIBE` probes with SDP codec detection, plus an embedded MJPEG player
-  powered by an `ffmpeg` subprocess (optional `runtime-camera` Docker target;
-  the default image is intentionally minimal and reports a clear error without
-  it). Found camera lines are clickable in the log and open the stream window
-  with credentials prefilled.
+  RTSP `DESCRIBE` probes with SDP codec detection. HTTP(S) MJPEG streams and
+  snapshots play natively in Rust (no ffmpeg needed); RTSP playback uses
+  `ffmpeg` from `PATH` when available (the optional `runtime-camera` Docker
+  target bundles it). Found camera lines are clickable in the log and open the
+  stream window with credentials prefilled.
+- **Camera error details**: hovering a candidate row, message line or the video
+  error shows the full URL and probe/player error; still-image snapshot
+  candidates are labeled `... still` and play in refresh mode.
 - **Immediate sessions**: found SSH credentials open an authenticated SSH console
   (auto-runs `id`); found Telnet credentials open a Telnet console with automatic
   login; found FTP credentials open an FTP browser (clickable from the log, map
@@ -110,17 +113,22 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
 - **Results**: `results_<date>_<target>/` with `camera.html`, `other.html`,
   `auth.html`, `ftp.html`, `ssh.html`, `telnet.html`, `results.jsonl` and
   `summary.json`. All user/server text is HTML-escaped (fixes the original XSS).
+  On Unix result directories/files and FTP downloads are created with private
+  permissions (`0700`/`0600`) because findings can contain credentials.
 - **Persistence**: UI inputs saved to `<data>/restore.json`; `Jobs` view splits
   ranges into 1000-IP contracts; `Dataflow` view shows raw request/response traffic.
 - **Optional tracker** (disabled by default): user-configured server + 32-char
   personal key, JSON batch POST. Nothing is sent to the defunct `d3w.org` hosts.
+  Use port `443`/HTTPS with verified TLS; plain HTTP is legacy-compatible but
+  sends the personal key in plaintext and is warned about in the scan log.
 
 ## Differences from the original
 
 - Original remote version/mailbox/update server and EICAR `.VISHNYA*.exe`
   generator were deliberately removed (stored XSS/telemetry/antivirus hazards).
 - Hikvision's proprietary Windows `HCNetSDK.dll` is not ported; cameras are
-  handled via RTSP/HTTP fingerprints, stream URL probing and `ffmpeg`.
+  handled via RTSP/HTTP fingerprints, stream URL probing and native HTTP(S)
+  MJPEG/snapshot playback (`ffmpeg` only for RTSP).
 - The original `Ping hosts` checkbox exists but ICMP ping was already disabled
   in the upstream scanner; port probing remains the source of truth.
 - `Max bruting threads` still limits concurrency, but there are no artificial
@@ -216,11 +224,11 @@ The default final stage `runtime` is a `scratch` rootfs (~92 MB image, ~11 MB
 stripped binary) containing only the binary, glibc/X11/Wayland client libraries,
 CA roots, XKB data and zoneinfo — the CPU renderer needs no OpenGL/Mesa. There is no shell
 in the minimal image (by design). The optional `runtime-camera` stage is Debian
-based and adds `ffmpeg`, `xdg-utils` and `xauth` for embedded camera playback;
-`docker-compose.yml` defaults to it and accepts `NESCA_DOCKER_TARGET=runtime`
-for the minimal image. The single-arch `Dockerfile` packages the prebuilt amd64
-`dist/nesca-rs` and fails fast for non-amd64 targets; use `Dockerfile.multiarch`
-for arm64.
+based and adds `ffmpeg`, `xdg-utils` and `xauth` for RTSP camera playback inside
+the container; `docker-compose.yml` defaults to the minimal `runtime` image and
+accepts `NESCA_DOCKER_TARGET=runtime-camera` when ffmpeg is needed. The
+single-arch `Dockerfile` packages the prebuilt amd64 `dist/nesca-rs` and fails
+fast for non-amd64 targets; use `Dockerfile.multiarch` for arm64.
 
 `Dockerfile.multiarch` builds the same minimal image for `linux/amd64` and
 `linux/arm64` from source under Docker buildx (tests run on the build platform,
@@ -243,7 +251,7 @@ cargo test --locked && cargo build --release --locked
 mkdir -p dist && cp target/release/nesca-rs dist/nesca-rs
 docker build -t nesca-rs:local .
 
-# Optional larger runtime with ffmpeg camera playback
+# Optional larger runtime with ffmpeg for RTSP camera playback
 docker build --target runtime-camera -t nesca-rs:camera .
 
 # Multi-platform build (linux/amd64 + linux/arm64), from source via buildx:
@@ -276,13 +284,13 @@ docker run --rm -it \
 ```bash
 mkdir -p data results
 ./scripts/build-image.sh --network=host   # builds dist/nesca-rs + minimal scratch image
-docker compose build
-docker compose run --rm nesca-rs        # full GUI (camera playback via ffmpeg)
+docker compose build                    # minimal 92MB scratch image
+docker compose run --rm nesca-rs        # GUI (HTTP camera playback is native)
 docker compose run --rm test            # headless cargo test in rust:1-slim
 
-# Minimal 92MB image without embedded ffmpeg:
-NESCA_DOCKER_TARGET=runtime docker compose build
-NESCA_DOCKER_TARGET=runtime docker compose run --rm nesca-rs
+# Optional larger image with ffmpeg for RTSP playback:
+NESCA_DOCKER_TARGET=runtime-camera docker compose build
+NESCA_DOCKER_TARGET=runtime-camera docker compose run --rm nesca-rs
 ```
 
 For headless servers use `docker compose run --rm test` (tests need no Xorg).
@@ -308,7 +316,7 @@ For a remote desktop, start Xvfb + noVNC/xpra inside your own wrapper and point
 | `analytics` | service/country aggregation, Natural Earth map + point lookup |
 | `netmap` | force-directed internet topology graph, subnet bucketing, layout |
 | `camera` | vendor stream candidates, RTSP DESCRIBE probe, SDP codec detection |
-| `player` | ffmpeg MJPEG process, SOI/EOI frame splitter, JPEG→RGBA |
+| `player` | native HTTP(S) MJPEG/snapshot player, RTSP ffmpeg fallback, JPEG→RGBA |
 | `scanner` | target planner, worker pool, probes, stats, logs, results |
 | `results` | escaped HTML/JSONL result files and summary |
 | `tracker` | optional JSON batch upload |
@@ -333,7 +341,8 @@ BSD 3-Clause License. Copyright (c) 2026, TrueBad0ur. See [LICENSE](LICENSE).
 
 - `egui` stays on 0.34.x because `egui_software_backend 0.0.3` requires egui 0.34;
   upgrade both together when a newer backend is released.
-- OSV currently reports informational unmaintained advisories `RUSTSEC-2026-0543`
-  (`chrono 0.4.46`) and `RUSTSEC-2026-0192` (transitive `ttf-parser 0.25.1`); no
-  fixed version exists in those advisories. Replacing `chrono` requires adding a
-  time dependency, and `ttf-parser` follows the `egui` upgrade.
+- OSV query on the 0.2.0 lockfile (400 crates): no vulnerability advisories;
+  two informational unmaintained advisories remain — `RUSTSEC-2026-0543`
+  (`chrono 0.4.46`) and `RUSTSEC-2026-0192` (transitive `ttf-parser 0.25.1`,
+  via winit/egui). No fixed version exists for either; replacing `chrono`
+  requires adding a time dependency, and `ttf-parser` follows the `egui` upgrade.

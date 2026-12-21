@@ -3,7 +3,7 @@
 //! the original `MaxBrutingThrds` counter.
 
 use crate::auth;
-use crate::fingerprint::{parse_http_response, AuthScheme};
+use crate::fingerprint::parse_http_response;
 use crate::net::{self, NetConfig};
 use crate::ssh;
 use base64::Engine as _;
@@ -220,11 +220,6 @@ pub fn brute_digest(
         on_attempt,
         |user, pass| auth::digest_authorization(user, pass, "GET", path, challenge),
     )
-}
-
-/// Basic auth brute only when the initial response advertises Basic authentication.
-pub fn should_brute_basic(auth: Option<AuthScheme>) -> bool {
-    matches!(auth, Some(AuthScheme::Basic))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

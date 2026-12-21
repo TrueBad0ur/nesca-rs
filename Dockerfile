@@ -1,7 +1,8 @@
 # nesca-rs — port of the original NESCA 3 network scanner to Rust.
 # Packages the prebuilt amd64 binary from dist/ (use Dockerfile.multiarch for linux/arm64).
 # Final default stage `runtime` is a minimal scratch rootfs with only the binary,
-# glibc/X11/Wayland client libraries, CA roots and XKB data. `runtime-camera` adds ffmpeg.
+# glibc/X11/Wayland client libraries, CA roots and XKB data. HTTP(S) MJPEG
+# camera playback is native; `runtime-camera` adds ffmpeg for RTSP playback.
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS debian-runtime
 

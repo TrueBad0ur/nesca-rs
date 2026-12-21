@@ -60,6 +60,10 @@ impl Handler for TofuKeyHandler {
 }
 
 fn read_known_host(path: &Path, host_id: &str) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if metadata.len() > 1024 * 1024 {
+        return None;
+    }
     let text = std::fs::read_to_string(path).ok()?;
     text.lines().find_map(|line| {
         let (id, fp) = line.split_once(' ')?;
@@ -72,10 +76,19 @@ fn remember_host(path: &Path, host_id: &str, fingerprint: &str) -> std::io::Resu
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
     writeln!(file, "{host_id} {fingerprint}")
 }
 
@@ -157,6 +170,12 @@ mod tests {
         let path = dir.path().join("ssh_known_hosts");
         assert!(read_known_host(&path, "127.0.0.1:22").is_none());
         remember_host(&path, "127.0.0.1:22", "SHA256:first").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
         assert_eq!(
             read_known_host(&path, "127.0.0.1:22").as_deref(),
             Some("SHA256:first")

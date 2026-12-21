@@ -62,13 +62,6 @@ impl HttpResponse {
             .map(|(_, v)| v.as_str())
     }
 
-    pub fn header_contains(&self, needle: &str) -> bool {
-        let needle = needle.to_ascii_lowercase();
-        self.headers
-            .iter()
-            .any(|(k, v)| k.to_ascii_lowercase().contains(&needle) || v.to_ascii_lowercase().contains(&needle))
-    }
-
     pub fn body_text(&self) -> String {
         decode_text(&self.body)
     }

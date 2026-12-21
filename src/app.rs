@@ -21,7 +21,7 @@ use crate::terminal::TelnetClient;
 use crate::tracker;
 use crate::wordlists::Wordlists;
 use chrono::Local;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -771,10 +771,13 @@ impl AppState {
                     }
                     Err(e) => view.output.push_str(&format!("\n[error] {e}\n")),
                 }
+                if view.output.len() > MAX_DATAFLOW_CHARS {
+                    trim_front(&mut view.output, MAX_DATAFLOW_CHARS);
+                }
             }
         }
         // Telnet stream and automatic login.
-        let mut telnet_close = false;
+        let telnet_close = false;
         if let Some(view) = &mut self.telnet_window {
             if let Some(chunk) = view.client.poll_output() {
                 view.output.push_str(&chunk);
@@ -1311,6 +1314,9 @@ impl AppState {
         }
         view.busy = true;
         view.output.push_str(&format!("$ {cmd}\n"));
+        if view.output.len() > MAX_DATAFLOW_CHARS {
+            trim_front(&mut view.output, MAX_DATAFLOW_CHARS);
+        }
         view.history.push(cmd.clone());
         let host = view.record.target.clone();
         let port = view.record.port;
@@ -1594,6 +1600,14 @@ impl AppState {
                 client.quit();
                 std::fs::create_dir_all(&dest_dir)
                     .map_err(|e| format!("cannot create {}: {e}", dest_dir.display()))?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(
+                        &dest_dir,
+                        std::fs::Permissions::from_mode(0o700),
+                    );
+                }
                 let safe_name = sanitize_file_name(&name);
                 let mut path = dest_dir.join(&safe_name);
                 let mut counter = 1u32;
@@ -1601,8 +1615,21 @@ impl AppState {
                     path = dest_dir.join(format!("{safe_name}.{counter}"));
                     counter += 1;
                 }
-                std::fs::write(&path, &data)
-                    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                let mut options = std::fs::OpenOptions::new();
+                options.write(true).create(true).truncate(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.mode(0o600);
+                }
+                {
+                    use std::io::Write as _;
+                    let mut file = options
+                        .open(&path)
+                        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                    file.write_all(&data)
+                        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                }
                 Ok((path, data.len() as u64))
             })();
             let event = match result {
@@ -1651,12 +1678,6 @@ impl AppState {
         self.latest_frame = None;
     }
 
-    /// Forces one history sample (used by tests).
-    pub fn sample_history(&mut self) {
-        self.history.push(&self.stats);
-        self.last_sample = Instant::now();
-    }
-
     fn update_jobs_progress(&mut self) {
         let processed = self.stats.processed_targets;
         let mut cumulative = 0u64;
@@ -1670,15 +1691,6 @@ impl AppState {
                 job.status = "WANTED".to_string();
             }
             cumulative += job.count;
-        }
-    }
-
-    /// Marks the current directory as "stoppable" data for tests/timers.
-    pub fn idle_tick(&mut self) {
-        if self.status == ScanStatus::Running && self.handle.is_some() {
-            self.poll_events();
-        } else if self.status == ScanStatus::Stopping && self.handle.is_some() {
-            self.poll_events();
         }
     }
 
@@ -1819,12 +1831,6 @@ impl AppState {
         self.file_picker_open = false;
     }
 
-    pub fn save_session(&mut self) {
-        if let Err(e) = self.session.save(&self.data_dir) {
-            self.log(LogLevel::Error, format!("Cannot save restore.json: {e}"));
-        }
-    }
-
     pub fn current_dir_display(&self) -> String {
         self.data_dir.display().to_string()
     }
@@ -1856,7 +1862,7 @@ fn trim_front(s: &mut String, max_chars: usize) {
     s.drain(..byte_idx);
 }
 
-/// Helper used by the import picker and tests.
+/// Strips path separators, control characters and leading/trailing dots.
 fn sanitize_file_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
     let cleaned: String = base
@@ -1901,12 +1907,6 @@ fn classify_ftp_preview(name: &str, data: Vec<u8>) -> FtpPreview {
         name,
         data.len()
     ))
-}
-
-pub fn is_txt_file(path: &Path) -> bool {
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
 }
 
 #[cfg(test)]

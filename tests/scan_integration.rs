@@ -161,7 +161,7 @@ struct ScanOutcome {
 }
 
 fn run_scan(cfg: ScanConfig, wordlists: Wordlists) -> ScanOutcome {
-    let mut handle = start_scan(cfg, wordlists).unwrap();
+    let handle = start_scan(cfg, wordlists).unwrap();
     let mut records = Vec::new();
     let mut logs = Vec::new();
     let mut attempts = Vec::new();
@@ -546,7 +546,7 @@ fn stop_scan_cancels_blocked_probe_quickly() {
     let mut cfg = base_config(&dir, ScanMode::Ip, "127.0.0.1", vec![server.port]);
     cfg.timeout = Duration::from_secs(10);
     cfg.threads = 1;
-    let mut handle = start_scan(cfg, empty_lists()).unwrap();
+    let handle = start_scan(cfg, empty_lists()).unwrap();
     thread::sleep(Duration::from_millis(150));
     let requested = Instant::now();
     handle.request_stop();

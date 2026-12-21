@@ -45,6 +45,12 @@ fn cancelled(cancel: Option<&AtomicBool>) -> bool {
 }
 
 pub fn connect_tcp(host: &str, port: u16, timeout: Duration) -> io::Result<TcpStream> {
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid host name",
+        ));
+    }
     let addrs = (host, port).to_socket_addrs()?;
     let deadline = Instant::now() + timeout;
     let mut last_err: Option<io::Error> = None;
@@ -185,9 +191,16 @@ fn load_windows_root_store(store: &mut RootCertStore) {
     }
 }
 
+// rustls deprecates the ring provider because ring has no post-quantum key
+// exchange; this build intentionally avoids the native aws-lc-rs dependency.
+#[allow(deprecated)]
+fn ring_crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn build_tls_config(verify: bool) -> Arc<ClientConfig> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let provider = rustls::crypto::ring::default_provider();
+    let _ = ring_crypto_provider().install_default();
+    let provider = ring_crypto_provider();
     let builder = ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .expect("rustls default protocol versions");
@@ -414,7 +427,27 @@ fn host_header(host: &str, port: u16) -> String {
     format!("{}:{port}", bracket_host(host))
 }
 
+fn sanitize_http_path(path: &str) -> String {
+    let raw = if path.trim().is_empty() { "/" } else { path.trim() };
+    let mut out = String::with_capacity(raw.len() + 8);
+    for ch in raw.chars() {
+        if ch.is_control() || ch == ' ' {
+            let mut buf = [0u8; 4];
+            for byte in ch.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    if !out.starts_with('/') {
+        out.insert(0, '/');
+    }
+    out
+}
+
 /// Performs an HTTP request and returns the raw response bytes.
+#[allow(clippy::too_many_arguments)]
 pub fn http_exchange(
     host: &str,
     port: u16,
@@ -426,12 +459,31 @@ pub fn http_exchange(
     cfg: &NetConfig,
     cancel: Option<&AtomicBool>,
 ) -> Result<(String, Vec<u8>), String> {
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("invalid HTTP host".to_string());
+    }
+    if method.is_empty()
+        || !method
+            .bytes()
+            .all(|b| b.is_ascii_uppercase())
+    {
+        return Err("invalid HTTP method".to_string());
+    }
+    for (key, value) in extra_headers {
+        if key.is_empty()
+            || key.bytes().any(|b| b.is_ascii_control() || b == b':')
+            || value.bytes().any(|b| b.is_ascii_control())
+        {
+            return Err("invalid HTTP header".to_string());
+        }
+    }
+    let path = sanitize_http_path(path);
     let host_hdr = host_header(host, port);
     let proxy_active = cfg.proxy.as_ref().is_some_and(|(h, p)| !h.trim().is_empty() && *p != 0);
     let target = if proxy_active && !use_tls {
         format!("http://{}:{port}{path}", bracket_host(host))
     } else {
-        path.to_string()
+        path.clone()
     };
     let mut request = format!("{method} {target} HTTP/1.1\r\n");
     request.push_str(&format!("Host: {host_hdr}\r\n"));
@@ -527,8 +579,11 @@ pub fn open_http_stream(
     authorization: Option<&str>,
 ) -> Result<HttpBodyStream, String> {
     let deadline = Instant::now() + cfg.timeout;
+    if host.is_empty() || host.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("invalid HTTP host".to_string());
+    }
+    let path = sanitize_http_path(path);
     let (mut conn, _) = open_connection(host, port, use_tls, cfg, None)?;
-    let path = if path.is_empty() { "/" } else { path };
     let mut request = format!(
         "GET {path} HTTP/1.1\r\nHost: {}:{port}\r\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:35.0) Gecko/20100101 Firefox/35.0\r\nAccept: */*\r\nConnection: close\r\n",
         bracket_host(host)
@@ -649,6 +704,28 @@ pub fn resolve_first(host: &str, port: u16, _timeout: Duration) -> Option<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitizes_http_path_and_rejects_header_injection() {
+        assert_eq!(sanitize_http_path(""), "/");
+        assert_eq!(sanitize_http_path("relative"), "/relative");
+        assert_eq!(sanitize_http_path("/a b\r\nX-Evil: 1"), "/a%20b%0D%0AX-Evil:%201");
+        let cfg = NetConfig::default();
+        let bad_host = http_exchange("bad host", 80, "GET", "/", &[], None, false, &cfg, None);
+        assert!(bad_host.is_err());
+        let bad_header = http_exchange(
+            "127.0.0.1",
+            1,
+            "GET",
+            "/",
+            &[("X-Test".to_string(), "a\r\nb".to_string())],
+            None,
+            false,
+            &cfg,
+            None,
+        );
+        assert!(bad_header.is_err());
+    }
 
     #[test]
     fn host_header_includes_port() {
