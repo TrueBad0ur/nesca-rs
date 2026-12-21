@@ -29,10 +29,12 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
   result links (`[2001:db8::1]:port`) and HTTP `Host` headers.
 - **Target input**:
   - IP Scan: `1.2.3.4`, `1.2.3.4-1.2.3.200`, `192.168.0.0/24`, `2001:db8::1`,
-    `2001:db8::1-2001:db8::ff`, `2001:db8::/64`
+    `2001:db8::1-2001:db8::ff`, `2001:db8::/64`, and comma-separated lists such as
+    `45.33.32.156, 194.108.117.16, 10.0.0.0/24`
   - DNS Scan: original masks `[09][az][0-]`, shorthands `\d`, `\w`, `\l` and TLD
   - Import: `#`/`//` comments, one IP/range/CIDR or DNS hostname per line
-    (hostnames use the proper HTTP `Host`/TLS SNI when probing virtual-hosted sites)
+    (hostnames use the proper HTTP `Host`/TLS SNI when probing virtual-hosted sites).
+    Choosing a file only selects it; edit ports/threads/timeout and press `Start`
 - **Scanner core**: concurrent TCP/HTTP/HTTPS(TLS)/RTSP/FTP/SSH/Telnet probing,
   redirects, proxy support (HTTP + CONNECT), negative-response filtering,
   wordlists embedded from the original (overridable from `<data>/pwd_lists/`).
@@ -55,7 +57,10 @@ under the BSD 3-Clause License (see [LICENSE](LICENSE)).
 - **Service × country map**: `:Map` window with a clickable Natural Earth world
   map (embedded public-domain GeoJSON), service selector (All / Cameras /
   Basic Auth / Other / FTP / SSH / Telnet), countries sorted by frequency and a
-  filtered findings list.
+  filtered findings list. Drag (left or middle button) to pan, mouse wheel or
+  `Ctrl+/-` to zoom, `Fit` resets the view, and `Clear` resets accumulated
+  findings/stats/logs/filters. Findings from consecutive IP/DNS/Import scans
+  accumulate in the map (identical IP+port+category records are deduplicated).
 - **UI zoom**: the window auto-fits the current display at startup; header `-`/`+`
   buttons and `Ctrl+-`/`Ctrl++`/`Ctrl+0` change the scale, and wheel or middle-drag
   pans the layout when zoomed larger than the window. `NESCA_UI_SCREEN=WxH` overrides

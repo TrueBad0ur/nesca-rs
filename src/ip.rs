@@ -185,6 +185,28 @@ pub fn parse_ip_expr(input: &str) -> Result<IpRange, String> {
     Ok(IpRange::single(addr, version))
 }
 
+/// Parses an IP Scan input: one IP/range/CIDR or a comma-separated list.
+pub fn parse_ip_expr_list(input: &str) -> Result<Vec<IpRange>, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Empty IP range".to_string());
+    }
+    if !trimmed.contains(',') {
+        return Ok(vec![parse_ip_expr(trimmed)?]);
+    }
+    let mut ranges = Vec::new();
+    for (idx, raw) in trimmed.split(',').enumerate() {
+        let part = raw.trim();
+        if part.is_empty() {
+            return Err(format!("Empty item {} in IP list", idx + 1));
+        }
+        ranges.push(
+            parse_ip_expr(part).map_err(|e| format!("Item {}: {e}", idx + 1))?,
+        );
+    }
+    Ok(ranges)
+}
+
 /// Parses an import file, skipping comments and blank lines.
 pub fn parse_import_text(text: &str) -> Result<Vec<IpRange>, String> {
     let mut ranges = Vec::new();
@@ -594,6 +616,21 @@ mod tests {
         assert_eq!(ranges[3].version, IpVersion::V6);
         assert!(parse_import_text("# only comments\n").is_err());
         assert!(parse_import_text("10.0.0.1-10.0.0.3\nnot-an-ip").is_err());
+    }
+
+    #[test]
+    fn ip_scan_accepts_comma_separated_targets() {
+        let ranges = parse_ip_expr_list(
+            "10.0.0.1, 10.0.0.4-10.0.0.6, 192.168.1.0/30, 2001:db8::1",
+        )
+        .unwrap();
+        assert_eq!(ranges.len(), 4);
+        assert_eq!(ranges.iter().map(|r| r.len()).sum::<u128>(), 1 + 3 + 4 + 1);
+        assert_eq!(parse_ip_expr_list("10.0.0.1").unwrap().len(), 1);
+        assert!(parse_ip_expr_list("10.0.0.1,").is_err());
+        assert!(parse_ip_expr_list(",10.0.0.1").is_err());
+        assert!(parse_ip_expr_list("10.0.0.1, bad").is_err());
+        assert!(parse_ip_expr_list("").is_err());
     }
 
     #[test]

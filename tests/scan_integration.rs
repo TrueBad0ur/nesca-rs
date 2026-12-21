@@ -352,6 +352,27 @@ fn generic_body_words_in_negative_list_do_not_hide_titled_page() {
 }
 
 #[test]
+fn ip_scan_comma_list_builds_multiple_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = base_config(
+        &dir,
+        ScanMode::Ip,
+        "10.0.0.1, 10.0.0.4-10.0.0.6, 10.0.0.0/30",
+        vec![80],
+    );
+    let info = inspect_targets(&cfg).unwrap();
+    assert_eq!(info.total, 8);
+    assert_eq!(info.ranges.len(), 3);
+    assert_eq!(info.jobs.len(), 3);
+    assert_eq!(info.jobs[0].start_ip, "10.0.0.1");
+    assert_eq!(info.jobs[0].count, 1);
+    assert_eq!(info.jobs[1].start_ip, "10.0.0.4");
+    assert_eq!(info.jobs[1].count, 3);
+    assert_eq!(info.jobs[2].start_ip, "10.0.0.0");
+    assert_eq!(info.jobs[2].count, 4);
+}
+
+#[test]
 fn import_entries_can_be_hostnames_with_jobs_and_totals() {
     let dir = tempfile::tempdir().unwrap();
     let list_path = dir.path().join("hosts.txt");

@@ -494,7 +494,6 @@ impl AppState {
                 self.stats = handle.stats();
                 self.jobs = info.jobs;
                 self.wanted_jobs_status();
-                self.found.clear();
                 self.brute_rows.clear();
                 self.history.clear();
                 self.last_exchange = None;
@@ -574,7 +573,13 @@ impl AppState {
                     }
                 }
                 EngineEvent::Found(record) => {
-                    self.found.push(record);
+                    if let Some(existing) = self.found.iter_mut().find(|r| {
+                        r.ip == record.ip && r.port == record.port && r.category == record.category
+                    }) {
+                        *existing = record;
+                    } else {
+                        self.found.push(record);
+                    }
                 }
                 EngineEvent::Exchange(exchange) => {
                     self.dataflow_send.push_str(&format!(
@@ -1572,6 +1577,27 @@ impl AppState {
         self.logs.clear();
     }
 
+    /// Clears accumulated findings, statistics, jobs and map filters without
+    /// touching the scan settings or saved session inputs.
+    pub fn clear_results(&mut self) {
+        if self.status != ScanStatus::Idle {
+            self.log(LogLevel::Notify, "Stop the scan before clearing results.");
+            return;
+        }
+        self.found.clear();
+        self.brute_rows.clear();
+        self.history.clear();
+        self.logs.clear();
+        self.jobs.clear();
+        self.stats = ScanStats::default();
+        self.last_exchange = None;
+        self.dataflow_send.clear();
+        self.dataflow_recv.clear();
+        self.map_selected_country = None;
+        self.map_service = MapService::All;
+        self.log(LogLevel::Notify, "Results cleared.");
+    }
+
     pub fn close_record_window(&mut self) {
         self.stop_player();
         self.camera_window = None;
@@ -1912,6 +1938,7 @@ mod tests {
         assert!(app.import_files[0].ends_with("targets.txt"));
         app.choose_import_file(file.to_str().unwrap());
         assert!(!app.file_picker_open);
+        assert_eq!(app.status, ScanStatus::Idle);
         let cfg = app.build_scan_config().unwrap();
         assert_eq!(cfg.mode, ScanMode::Import);
         assert_eq!(app.jobs.len(), 1);
@@ -1968,6 +1995,42 @@ mod tests {
         app.session.personal_key = "abcdefghijklmnopqrstuvwxyz012345".to_string();
         app.check_key();
         assert!(app.logs.iter().any(|l| l.text.contains("format is valid")));
+    }
+
+    #[test]
+    fn clear_results_resets_findings_stats_and_map_filters() {
+        let (_dir, mut app) = temp_app();
+        let rec = FoundRecord {
+            timestamp: "00:00:00".into(),
+            target: "127.0.0.1".into(),
+            ip: "127.0.0.1".into(),
+            port: 80,
+            category: Category::Other,
+            title: "Mock".into(),
+            summary: "HTTP 200 OK".into(),
+            detail: String::new(),
+            login: None,
+            password: None,
+            url: None,
+            size: 10,
+            encoding: "UTF-8".into(),
+            mode: "IP".into(),
+            country_code: "LOC".into(),
+            country_name: "Local network".into(),
+            city: None,
+        };
+        app.found.push(rec);
+        app.stats.saved = 1;
+        app.stats.found = 2;
+        app.select_map_service(MapService::Ssh);
+        app.select_map_country(Some("RU".into()));
+        app.clear_results();
+        assert!(app.found.is_empty());
+        assert_eq!(app.stats.saved, 0);
+        assert_eq!(app.stats.found, 0);
+        assert_eq!(app.map_service, MapService::All);
+        assert!(app.map_selected_country.is_none());
+        assert!(app.logs.iter().any(|l| l.text == "Results cleared."));
     }
 
     #[test]

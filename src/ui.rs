@@ -94,6 +94,8 @@ pub struct NescaApp {
     picker_manual_path: String,
     job_scroll: usize,
     map_scroll: usize,
+    map_zoom: f32,
+    map_pan: egui::Vec2,
     ftp_scroll: usize,
     ftp_texture: Option<egui::TextureHandle>,
     ftp_uploaded_seq: u64,
@@ -123,6 +125,8 @@ impl NescaApp {
             picker_manual_path: String::new(),
             job_scroll: 0,
             map_scroll: 0,
+            map_zoom: 1.0,
+            map_pan: egui::Vec2::ZERO,
             ftp_scroll: 0,
             ftp_texture: None,
             ftp_uploaded_seq: u64::MAX,
@@ -195,7 +199,9 @@ impl NescaApp {
             ctx.request_repaint();
         }
         let (zoom_in, zoom_out, reset) = ctx.input(|i| {
-            if i.modifiers.ctrl || i.modifiers.command {
+            if self.state.map_window || self.state.net_window {
+                (false, false, false)
+            } else if i.modifiers.ctrl || i.modifiers.command {
                 (
                     i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
                     i.key_pressed(egui::Key::Minus),
@@ -860,7 +866,8 @@ impl NescaApp {
             0 => {
                 let session = &mut self.state.session;
                 label(painter, origin, 40.0, 78.0, "IP RANGE");
-                input_field_ui(ui, origin, 110.0, 70.0, 221.0, 20.0, &mut session.ip_input, 8.5, false);
+                input_field_ui(ui, origin, 110.0, 70.0, 221.0, 20.0, &mut session.ip_input, 8.5, false)
+                    .on_hover_text("IP, range, CIDR or comma-separated list (e.g. 1.2.3.4, 5.6.7.0/24)");
                 label(painter, origin, 54.0, 108.0, "PORTS");
                 input_field_ui(ui, origin, 110.0, 100.0, 221.0, 20.0, &mut session.ports_ip, 8.0, false);
                 let _ = button(
@@ -940,54 +947,79 @@ impl NescaApp {
                 }
             }
             2 => {
-                let session = &mut self.state.session;
-                let _ = text(
-                    painter,
-                    origin.x + 110.0,
-                    origin.y + 64.0,
-                    Align2::LEFT_CENTER,
-                    "List: one IP, range, CIDR or hostname per line.",
-                    7.0,
-                    YELLOW,
-                );
-                let shown = if session.import_path.is_empty() {
-                    "(choose a .txt list via Import&Scan)".to_string()
-                } else {
-                    truncated(&session.import_path, 44)
-                };
-                let _ = text(
-                    painter,
-                    origin.x + 110.0,
-                    origin.y + 82.0,
-                    Align2::LEFT_CENTER,
-                    shown,
-                    7.5,
-                    MUTED,
-                );
-                label(painter, origin, 54.0, 108.0, "PORTS");
-                input_field_ui(ui, origin, 110.0, 100.0, 221.0, 20.0, &mut session.ports_import, 8.0, false);
-                let restore_rect = rect_at(origin, 337.0, 102.0, 67.0, 16.0);
-                let _ = button(ui, restore_rect, ":Default ports", TEXT, true, false, 6.0);
-                if ui.interact(restore_rect, Id::new("restore_ports_import"), Sense::click()).clicked() {
-                    session.ports_import = crate::ports::DEFAULT_PORTS.to_string();
+                let mut open_picker = false;
+                let mut scan_clicked = false;
+                {
+                    let session = &mut self.state.session;
+                    let _ = text(
+                        painter,
+                        origin.x + 30.0,
+                        origin.y + 64.0,
+                        Align2::LEFT_CENTER,
+                        "One IP/range/CIDR/hostname per line.",
+                        6.2,
+                        YELLOW,
+                    );
+                    let import_rect = rect_at(origin, 178.0, 55.0, 92.0, 18.0);
+                    if button(
+                        ui,
+                        import_rect,
+                        "Import file",
+                        if running { MUTED } else { GREEN },
+                        !running,
+                        false,
+                        6.5,
+                    )
+                    .on_hover_text("Choose a .txt target list from the data directory")
+                    .clicked()
+                    {
+                        open_picker = true;
+                    }
+                    let shown = if session.import_path.is_empty() {
+                        "(no file selected)".to_string()
+                    } else {
+                        truncated(&session.import_path, 64)
+                    };
+                    let _ = text(
+                        painter,
+                        origin.x + 30.0,
+                        origin.y + 82.0,
+                        Align2::LEFT_CENTER,
+                        shown,
+                        7.5,
+                        MUTED,
+                    );
+                    label(painter, origin, 54.0, 108.0, "PORTS");
+                    input_field_ui(ui, origin, 110.0, 100.0, 221.0, 20.0, &mut session.ports_import, 8.0, false);
+                    let restore_rect = rect_at(origin, 337.0, 102.0, 67.0, 16.0);
+                    let _ = button(ui, restore_rect, ":Default ports", TEXT, true, false, 6.0);
+                    if ui.interact(restore_rect, Id::new("restore_ports_import"), Sense::click()).clicked() {
+                        session.ports_import = crate::ports::DEFAULT_PORTS.to_string();
+                    }
+                    label(painter, origin, 40.0, 138.0, "THREADS");
+                    input_field_ui(ui, origin, 110.0, 130.0, 51.0, 20.0, &mut session.threads_import, 8.5, false);
+                    label(painter, origin, 220.0, 138.0, "TIMEOUT");
+                    input_field_ui(ui, origin, 280.0, 130.0, 51.0, 20.0, &mut session.timeout_import, 8.5, false);
+                    let start_rect = rect_at(origin, 190.0, 160.0, 75.0, 23.0);
+                    let (text_color, label_txt) = if stopping {
+                        (YELLOW, "Wait...")
+                    } else if running {
+                        (RED, "Stop")
+                    } else {
+                        (Color32::from_rgb(145, 145, 145), "Start")
+                    };
+                    if button(ui, start_rect, label_txt, text_color, true, false, 8.0).clicked() {
+                        scan_clicked = true;
+                    }
                 }
-                label(painter, origin, 40.0, 138.0, "THREADS");
-                input_field_ui(ui, origin, 110.0, 130.0, 51.0, 20.0, &mut session.threads_import, 8.5, false);
-                label(painter, origin, 220.0, 138.0, "TIMEOUT");
-                input_field_ui(ui, origin, 280.0, 130.0, 51.0, 20.0, &mut session.timeout_import, 8.5, false);
-                let import_rect = rect_at(origin, 190.0, 160.0, 75.0, 23.0);
-                let (text_color, label_txt) = if stopping {
-                    (YELLOW, "Wait...")
-                } else if running {
-                    (RED, "Stop")
-                } else {
-                    (Color32::from_rgb(150, 200, 150), "Import&Scan")
-                };
-                if button(ui, import_rect, label_txt, text_color, true, false, 7.0).clicked() {
+                if open_picker {
+                    self.state.open_file_picker();
+                }
+                if scan_clicked {
                     if running {
                         self.state.stop_scan();
                     } else {
-                        self.state.open_file_picker();
+                        let _ = self.state.start_scan();
                     }
                 }
             }
@@ -1679,6 +1711,96 @@ impl NescaApp {
         if button(ui, close_rect, "X", TEXT, true, false, 7.0).clicked() {
             self.state.open_map();
         }
+        let map_rect = rect_at(origin, 12.0, 98.0, 476.0, 284.0);
+        let mut map_zoom = self.map_zoom;
+        let mut map_pan = self.map_pan;
+        let can_clear = !self.state.is_running() && !self.state.found.is_empty();
+        let clear_rect = rect_at(origin, 330.0, 60.0, 50.0, 16.0);
+        if button(
+            ui,
+            clear_rect,
+            "Clear",
+            if can_clear { YELLOW } else { MUTED },
+            can_clear,
+            false,
+            6.2,
+        )
+        .on_hover_text("Clear accumulated findings, stats, logs and map filters")
+        .clicked()
+        {
+            self.state.clear_results();
+            self.map_scroll = 0;
+            map_zoom = 1.0;
+            map_pan = egui::Vec2::ZERO;
+            self.net_graph = None;
+            self.net_signature = (usize::MAX, 0, 0, 0, 0);
+            self.net_zoom = 1.0;
+            self.net_pan = egui::Vec2::ZERO;
+            self.net_selected = None;
+        }
+        if button(
+            ui,
+            rect_at(origin, 384.0, 60.0, 16.0, 16.0),
+            "-",
+            TEXT,
+            true,
+            false,
+            8.0,
+        )
+        .on_hover_text("Zoom map out (wheel / Ctrl+-)")
+        .clicked()
+        {
+            apply_map_zoom(&mut map_zoom, &mut map_pan, map_rect, map_rect.center(), 1.0 / 1.25);
+        }
+        if button(
+            ui,
+            rect_at(origin, 402.0, 60.0, 16.0, 16.0),
+            "+",
+            TEXT,
+            true,
+            false,
+            8.0,
+        )
+        .on_hover_text("Zoom map in (wheel / Ctrl++)")
+        .clicked()
+        {
+            apply_map_zoom(&mut map_zoom, &mut map_pan, map_rect, map_rect.center(), 1.25);
+        }
+        if button(
+            ui,
+            rect_at(origin, 420.0, 60.0, 46.0, 16.0),
+            "Fit",
+            TEXT,
+            true,
+            false,
+            6.2,
+        )
+        .on_hover_text("Reset map zoom and pan")
+        .clicked()
+        {
+            map_zoom = 1.0;
+            map_pan = egui::Vec2::ZERO;
+        }
+        let ctrl = ui.ctx().input(|i| i.modifiers.ctrl || i.modifiers.command);
+        let (key_in, key_out, key_reset) = ui.ctx().input(|i| {
+            if ctrl {
+                (
+                    i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
+                    i.key_pressed(egui::Key::Minus),
+                    i.key_pressed(egui::Key::Num0),
+                )
+            } else {
+                (false, false, false)
+            }
+        });
+        if key_in {
+            apply_map_zoom(&mut map_zoom, &mut map_pan, map_rect, map_rect.center(), 1.25);
+        } else if key_out {
+            apply_map_zoom(&mut map_zoom, &mut map_pan, map_rect, map_rect.center(), 1.0 / 1.25);
+        } else if key_reset {
+            map_zoom = 1.0;
+            map_pan = egui::Vec2::ZERO;
+        }
 
         // Service selector buttons.
         let mut new_service = None;
@@ -1707,7 +1829,6 @@ impl NescaApp {
         let counts_map = analytics::country_count_map(&self.state.found, self.state.map_service);
         let counts_sorted = analytics::country_counts(&self.state.found, self.state.map_service);
         let max_count = counts_sorted.iter().map(|c| c.count).max().unwrap_or(0).max(1);
-        let map_rect = rect_at(origin, 12.0, 98.0, 476.0, 284.0);
         let mut click_country: Option<Option<String>> = None;
         draw_world_map(
             ui,
@@ -1716,7 +1837,11 @@ impl NescaApp {
             max_count,
             self.state.map_selected_country.as_deref(),
             &mut click_country,
+            &mut map_zoom,
+            &mut map_pan,
         );
+        self.map_zoom = map_zoom;
+        self.map_pan = map_pan;
         if let Some(sel) = click_country {
             self.state.select_map_country(sel);
         }
@@ -1737,9 +1862,9 @@ impl NescaApp {
             origin.y + 392.0,
             Align2::LEFT_CENTER,
             format!(
-                "Service: {} | Selected: {} | click a country polygon to filter",
+                "Service: {} | Selected: {} | drag=pan wheel=zoom Ctrl+/- | click country",
                 self.state.map_service.label(),
-                truncated(&selected_name, 34)
+                truncated(&selected_name, 30)
             ),
             7.0,
             MUTED,
@@ -2730,8 +2855,6 @@ impl NescaApp {
             self.net_graph = Some(graph);
             self.net_signature = signature;
             self.net_selected = None;
-            self.net_pan = egui::Vec2::ZERO;
-            self.net_zoom = 1.0;
         }
 
         let painter_owned = ui.painter().clone();
@@ -2801,7 +2924,7 @@ impl NescaApp {
                 origin.x + 16.0,
                 origin.y + 100.0,
                 Align2::LEFT_CENTER,
-                format!("nodes: {node_count}  edges: {edge_count}  drag=pan  wheel=zoom  click=inspect"),
+                format!("nodes: {node_count}  edges: {edge_count}  drag/middle=pan wheel=zoom Ctrl+/- click=inspect"),
                 6.8,
                 MUTED,
             );
@@ -2820,16 +2943,57 @@ impl NescaApp {
             let mut pan = self.net_pan;
             let mut selected = self.net_selected;
             let pointer_pos = ui.ctx().input(|i| i.pointer.interact_pos());
-            if canvas_rect.contains(pointer_pos.unwrap_or(Pos2::new(-1.0, -1.0))) {
+            let canvas_hovered =
+                canvas_rect.contains(pointer_pos.unwrap_or(Pos2::new(-1.0, -1.0)));
+            if canvas_hovered {
                 let scroll = ui.ctx().input(|i| i.smooth_scroll_delta.y);
                 if scroll.abs() > 0.01 {
-                    zoom = (zoom * (1.0 + scroll * 0.0012)).clamp(0.35, 3.5);
+                    zoom = (zoom * (1.0 + scroll * 0.0012)).clamp(0.25, 5.0);
                 }
+            }
+            let ctrl = ui.ctx().input(|i| i.modifiers.ctrl || i.modifiers.command);
+            let (key_in, key_out, key_reset) = ui.ctx().input(|i| {
+                if ctrl {
+                    (
+                        i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals),
+                        i.key_pressed(egui::Key::Minus),
+                        i.key_pressed(egui::Key::Num0),
+                    )
+                } else {
+                    (false, false, false)
+                }
+            });
+            if key_in {
+                zoom = (zoom * 1.25).clamp(0.25, 5.0);
+            } else if key_out {
+                zoom = (zoom / 1.25).clamp(0.25, 5.0);
+            } else if key_reset {
+                zoom = 1.0;
+                pan = egui::Vec2::ZERO;
             }
             let resp = ui.interact(canvas_rect, Id::new("nesca_network_canvas"), Sense::click_and_drag());
             if resp.dragged() {
-                let delta = ui.ctx().input(|i| if i.pointer.primary_down() { i.pointer.delta() } else { Vec2::ZERO });
+                let delta = ui.ctx().input(|i| {
+                    if i.pointer.button_down(egui::PointerButton::Primary)
+                        || i.pointer.button_down(egui::PointerButton::Middle)
+                    {
+                        i.pointer.delta()
+                    } else {
+                        Vec2::ZERO
+                    }
+                });
                 pan += delta;
+            } else if canvas_hovered {
+                let middle_delta = ui.ctx().input(|i| {
+                    if i.pointer.button_down(egui::PointerButton::Middle) {
+                        i.pointer.delta()
+                    } else {
+                        Vec2::ZERO
+                    }
+                });
+                if middle_delta != Vec2::ZERO {
+                    pan += middle_delta;
+                }
             }
 
             let root_screen = Pos2::new(center.x + pan.x, center.y + pan.y);
@@ -3337,7 +3501,6 @@ impl NescaApp {
         if let Some(path) = chosen {
             self.state.choose_import_file(&path);
             self.picker_manual_path.clear();
-            let _ = self.state.start_scan();
         }
     }
 }
@@ -3526,6 +3689,7 @@ fn draw_pie_graph(painter: &egui::Painter, graph: Rect, stats: &ScanStats) {
     text(painter, center.x, center.y, Align2::CENTER_CENTER, total.to_string(), 9.0, Color32::WHITE);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_world_map(
     ui: &egui::Ui,
     rect: Rect,
@@ -3533,6 +3697,8 @@ fn draw_world_map(
     max_count: usize,
     selected: Option<&str>,
     clicked: &mut Option<Option<String>>,
+    zoom: &mut f32,
+    pan: &mut egui::Vec2,
 ) {
     let painter_owned = ui.painter().clone();
         let painter = &painter_owned;
@@ -3544,6 +3710,56 @@ fn draw_world_map(
         StrokeKind::Inside,
     );
     let p = clip_painter(ui, rect);
+    let base = rect.shrink(2.0);
+    let center = rect.center();
+    let ctx = ui.ctx().clone();
+    let pointer_pos = ctx.input(|i| i.pointer.interact_pos());
+    let hovered = pointer_pos.is_some_and(|pos| rect.contains(pos));
+    let resp = ui.interact(rect, Id::new("nesca_world_map_canvas"), Sense::click_and_drag());
+    let mut map_zoom = *zoom;
+    let mut map_pan = *pan;
+    if let Some(cursor) = pointer_pos.filter(|pos| rect.contains(*pos)) {
+        let scroll = ctx.input(|i| i.smooth_scroll_delta.y);
+        if scroll.abs() > 0.01 {
+            let factor = (1.0 + scroll * 0.0015).clamp(0.5, 2.0);
+            apply_map_zoom(&mut map_zoom, &mut map_pan, rect, cursor, factor);
+        }
+    }
+    if resp.dragged() {
+        let delta = ctx.input(|i| {
+            if i.pointer.button_down(egui::PointerButton::Primary)
+                || i.pointer.button_down(egui::PointerButton::Middle)
+            {
+                i.pointer.delta()
+            } else {
+                Vec2::ZERO
+            }
+        });
+        map_pan += delta;
+        clamp_map_pan(rect, map_zoom, &mut map_pan);
+    } else if hovered {
+        let middle_delta = ctx.input(|i| {
+            if i.pointer.button_down(egui::PointerButton::Middle) {
+                i.pointer.delta()
+            } else {
+                Vec2::ZERO
+            }
+        });
+        if middle_delta != Vec2::ZERO {
+            map_pan += middle_delta;
+            clamp_map_pan(rect, map_zoom, &mut map_pan);
+        }
+    }
+    *zoom = map_zoom;
+    *pan = map_pan;
+    let project = |lon: f32, lat: f32| -> Pos2 {
+        let bx = base.min.x + (lon + 180.0) / 360.0 * base.width();
+        let by = base.min.y + (90.0 - lat) / 180.0 * base.height();
+        Pos2::new(
+            center.x + (bx - center.x) * map_zoom + map_pan.x,
+            center.y + (by - center.y) * map_zoom + map_pan.y,
+        )
+    };
     // Ocean grid.
     for i in 1..6 {
         let x = rect.min.x + i as f32 * rect.width() / 6.0;
@@ -3582,10 +3798,10 @@ fn draw_world_map(
                 let mut cy = 0.0;
                 let mut projected: Vec<Pos2> = Vec::with_capacity(polygon.len());
                 for &(lon, lat) in polygon {
-                    let (x, y) = analytics::project_lonlat(lon, lat, rect.min.x + 2.0, rect.min.y + 2.0, rect.width() - 4.0, rect.height() - 4.0);
-                    cx += x;
-                    cy += y;
-                    projected.push(Pos2::new(x, y));
+                    let pt = project(lon, lat);
+                    cx += pt.x;
+                    cy += pt.y;
+                    projected.push(pt);
                 }
                 if projected.len() >= 3 {
                     let center = Pos2::new(cx / projected.len() as f32, cy / projected.len() as f32);
@@ -3612,55 +3828,58 @@ fn draw_world_map(
             };
             let mut prev: Option<Pos2> = None;
             for &(lon, lat) in polygon {
-                let (x, y) = analytics::project_lonlat(lon, lat, rect.min.x + 2.0, rect.min.y + 2.0, rect.width() - 4.0, rect.height() - 4.0);
-                let pt = Pos2::new(x, y);
+                let pt = project(lon, lat);
                 if let Some(prev) = prev {
                     p.line_segment([prev, pt], stroke);
                 }
                 prev = Some(pt);
             }
-            if let (Some(last), Some(first)) = (prev, polygon.first().map(|&(lon, lat)| {
-                let (x, y) = analytics::project_lonlat(lon, lat, rect.min.x + 2.0, rect.min.y + 2.0, rect.width() - 4.0, rect.height() - 4.0);
-                Pos2::new(x, y)
-            })) {
+            if let (Some(last), Some(first)) = (prev, polygon.first().map(|&(lon, lat)| project(lon, lat))) {
                 p.line_segment([last, first], stroke);
             }
         }
         if is_selected || (count > 0 && max_count > 0 && count * 3 >= max_count) {
-            let (x, y) = analytics::project_lonlat(
-                country.centroid_lon,
-                country.centroid_lat,
-                rect.min.x + 2.0,
-                rect.min.y + 2.0,
-                rect.width() - 4.0,
-                rect.height() - 4.0,
-            );
+            let centroid = project(country.centroid_lon, country.centroid_lat);
             if count > 0 {
-                let label = text(&p, x, y, Align2::CENTER_CENTER, count.to_string(), 7.0, Color32::WHITE);
+                let label = text(&p, centroid.x, centroid.y, Align2::CENTER_CENTER, count.to_string(), 7.0, Color32::WHITE);
                 let _ = label;
             }
         }
     }
     if let Some(selected) = selected {
         if let Some(country) = map.by_code(selected) {
-            let (lon, lat) = (country.centroid_lon, country.centroid_lat);
-            let (x, y) = analytics::project_lonlat(lon, lat, rect.min.x + 2.0, rect.min.y + 2.0, rect.width() - 4.0, rect.height() - 4.0);
-            let _ = text(&p, x, y + 10.0, Align2::CENTER_CENTER, &country.name, 7.5, Color32::WHITE);
+            let centroid = project(country.centroid_lon, country.centroid_lat);
+            let _ = text(&p, centroid.x, centroid.y + 10.0, Align2::CENTER_CENTER, &country.name, 7.5, Color32::WHITE);
         }
     }
-    if let Some(pos) = ui.ctx().input(|i| i.pointer.interact_pos().filter(|_| i.pointer.primary_clicked())) {
-        if rect.contains(pos) {
-            let (lon, lat) = analytics::unproject(
-                pos.x,
-                pos.y,
-                rect.min.x + 2.0,
-                rect.min.y + 2.0,
-                rect.width() - 4.0,
-                rect.height() - 4.0,
-            );
+    if resp.clicked() {
+        if let Some(pos) = pointer_pos.filter(|pos| rect.contains(*pos)) {
+            let bx = center.x + (pos.x - center.x - map_pan.x) / map_zoom.max(0.01);
+            let by = center.y + (pos.y - center.y - map_pan.y) / map_zoom.max(0.01);
+            let lon = (bx - base.min.x) / base.width().max(f32::EPSILON) * 360.0 - 180.0;
+            let lat = 90.0 - (by - base.min.y) / base.height().max(f32::EPSILON) * 180.0;
             *clicked = Some(map.country_at(lon, lat).map(|c| c.code.clone()));
         }
     }
+}
+
+fn clamp_map_pan(rect: Rect, zoom: f32, pan: &mut Vec2) {
+    let max_x = rect.width() * zoom.max(1.0) * 0.75;
+    let max_y = rect.height() * zoom.max(1.0) * 0.75;
+    pan.x = pan.x.clamp(-max_x, max_x);
+    pan.y = pan.y.clamp(-max_y, max_y);
+}
+
+fn apply_map_zoom(zoom: &mut f32, pan: &mut Vec2, rect: Rect, anchor: Pos2, factor: f32) {
+    let old_zoom = *zoom;
+    let new_zoom = (old_zoom * factor).clamp(0.75, 12.0);
+    if (new_zoom - old_zoom).abs() < 0.001 {
+        return;
+    }
+    let offset = anchor - rect.center() - *pan;
+    *pan = anchor - rect.center() - offset * (new_zoom / old_zoom);
+    *zoom = new_zoom;
+    clamp_map_pan(rect, *zoom, pan);
 }
 
 impl egui_software_backend::App for NescaApp {
@@ -3881,6 +4100,39 @@ impl NescaApp {
                 let _ = text(&p, r.min.x + 8.0, y, Align2::LEFT_CENTER, truncated(line, 112), 7.2, color);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod map_view_tests {
+    use super::*;
+
+    #[test]
+    fn map_zoom_keeps_cursor_anchor_stable() {
+        let rect = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(476.0, 284.0));
+        let center = rect.center();
+        let mut zoom = 1.0f32;
+        let mut pan = Vec2::ZERO;
+        let anchor = Pos2::new(center.x + 80.0, center.y - 40.0);
+        let world_before = (anchor - center - pan) / zoom;
+        apply_map_zoom(&mut zoom, &mut pan, rect, anchor, 1.5);
+        let world_after = (anchor - center - pan) / zoom;
+        assert!((world_before - world_after).length() < 0.01);
+        assert!((zoom - 1.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn map_zoom_and_pan_are_clamped() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(476.0, 284.0));
+        let mut zoom = 1.0f32;
+        let mut pan = Vec2::new(5000.0, -5000.0);
+        apply_map_zoom(&mut zoom, &mut pan, rect, rect.center(), 100.0);
+        assert!(zoom <= 12.0);
+        apply_map_zoom(&mut zoom, &mut pan, rect, rect.center(), 0.001);
+        assert!(zoom >= 0.75);
+        clamp_map_pan(rect, 1.0, &mut pan);
+        assert!(pan.x.abs() <= rect.width() * 0.75 + 0.01);
+        assert!(pan.y.abs() <= rect.height() * 0.75 + 0.01);
     }
 }
 

@@ -9,8 +9,8 @@ use crate::fingerprint::{
 };
 use crate::geo::GeoResolver;
 use crate::ip::{
-    bracket_host, format_ip, parse_import_entries_file, parse_ip_expr, DnsMask, DnsMaskIter,
-    ImportEntry, IpRange,
+    bracket_host, format_ip, parse_import_entries_file, parse_ip_expr_list, DnsMask,
+    DnsMaskIter, ImportEntry, IpRange,
 };
 use crate::model::{
     FoundRecord, JobContract, LogLevel, LogLine, ProbeExchange, ScanStats, ScanSummary,
@@ -287,16 +287,18 @@ impl TargetIter {
 fn build_plan(config: &ScanConfig) -> Result<Plan, String> {
     match config.mode {
         ScanMode::Ip => {
-            let range = parse_ip_expr(&config.target)?;
-            let total = range.len_u64();
+            let ranges = parse_ip_expr_list(&config.target)?;
+            let total: u64 = ranges
+                .iter()
+                .fold(0u64, |acc, range| acc.saturating_add(range.len_u64()));
             if total == 0 {
                 return Err("Empty target range.".to_string());
             }
             Ok(Plan {
                 total,
                 label: config.target.trim().to_string(),
-                iter: TargetIter::ranges(vec![range], config.shuffle),
-                ranges: vec![range],
+                iter: TargetIter::ranges(ranges.clone(), config.shuffle),
+                ranges,
                 hosts: Vec::new(),
             })
         }
